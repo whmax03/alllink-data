@@ -145,9 +145,12 @@ export const syncApi = {
     api.post('/sync/finance', params),
 }
 
-/** 库存排序参数（后端 sort_by 目前支持 stock_qty） */
+/** 库存可排序字段：stock_qty 可用库存 / inbound_at 入库时间 */
+export type InventorySortField = 'stock_qty' | 'inbound_at'
+
+/** 库存排序参数（后端按 sort_by 决定排序字段） */
 export interface InventorySortParams {
-  sort_by?: 'stock_qty'
+  sort_by?: InventorySortField
   sort_order?: 'asc' | 'desc'
 }
 
@@ -183,4 +186,11 @@ export interface InventoryExportParams extends InventorySortParams {
 export const inventoryApi = {
   updateRemark: (inventoryId: number, remark: string) =>
     api.put('/inventory/remark', { inventory_id: inventoryId, remark }),
+  /**
+   * 单条库存的入库批次明细（详情弹窗用）。
+   * 列表接口为了瘦身只带 raw_data.rows[0]，批次数据走这里单独取。
+   * 返回 { inbound_at, rows: [{inbound_id, qty, inbound_time, days}], batchCount, totalQty }
+   */
+  detail: (inventoryId: number) =>
+    api.get(`/inventory/detail/${inventoryId}`),
 }

@@ -1,8 +1,27 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { i18n } from '../i18n'
+import { canAccess, firstAccessiblePath, getPageAccess } from './access'
 
-const routes = [
+/**
+ * 受权限管控页面在路由上只写「组件 + 标题 + 路径」，
+ * meta.perm / meta.requiresAdmin 由 access.ts 的权限表自动注入（见下方 withAccess）。
+ * 这样权限码只在 access.ts 里出现一次，不会出现路由和 Tab/菜单不同步的问题。
+ */
+function withAccess(route: RouteRecordRaw): RouteRecordRaw {
+  const access = getPageAccess(route.path)
+  if (!access) return route
+  return {
+    ...route,
+    meta: {
+      ...route.meta,
+      ...(access.level === 'perm' && access.perm ? { perm: access.perm } : {}),
+      ...(access.level === 'admin' ? { requiresAdmin: true } : {}),
+    },
+  }
+}
+
+const routes: RouteRecordRaw[] = [
   {
     path: '/login',
     name: 'Login',
@@ -23,50 +42,50 @@ const routes = [
   },
   {
     path: '/',
-    redirect: '/inventory'
+    redirect: '/inventory',
   },
-  {
+  withAccess({
     path: '/dashboard',
     name: 'Dashboard',
     component: () => import('../views/Dashboard.vue'),
     meta: { titleKey: 'nav.dashboard' },
-  },
-  {
+  }),
+  withAccess({
     path: '/orders',
     name: 'Orders',
     component: () => import('../views/Orders.vue'),
     meta: { titleKey: 'nav.orders' },
-  },
-  {
+  }),
+  withAccess({
     path: '/inventory',
     name: 'Inventory',
     component: () => import('../views/Inventory.vue'),
-    meta: { titleKey: 'nav.inventory', perm: 'page:inventory' },
-  },
-  {
+    meta: { titleKey: 'nav.inventory' },
+  }),
+  withAccess({
     path: '/sync',
     name: 'Sync',
     component: () => import('../views/Sync.vue'),
     meta: { titleKey: 'nav.sync' },
-  },
-  {
+  }),
+  withAccess({
     path: '/users',
     name: 'Users',
     component: () => import('../views/Users.vue'),
-    meta: { titleKey: 'nav.users', requiresAdmin: true, perm: 'page:users' },
-  },
-  {
+    meta: { titleKey: 'nav.users' },
+  }),
+  withAccess({
     path: '/permissions',
     name: 'Permissions',
     component: () => import('../views/Permissions.vue'),
-    meta: { titleKey: 'nav.permissions', requiresAdmin: true, perm: 'page:rbac' },
-  },
-  {
+    meta: { titleKey: 'nav.permissions' },
+  }),
+  withAccess({
     path: '/roles',
     name: 'Roles',
     component: () => import('../views/Roles.vue'),
-    meta: { titleKey: 'nav.roles', requiresAdmin: true },
-  },
+    meta: { titleKey: 'nav.roles' },
+  }),
   // 404 兜底：独立页面（不入 Tab、不进主布局），无任何页面权限的用户也会落到这里
   {
     path: '/:pathMatch(.*)*',
@@ -81,50 +100,57 @@ const router = createRouter({
   routes,
 })
 
-// 全局前置守卫：未登录跳登录页；admin 页面校验角色；带 perm 的页面按权限码校验
-// 权限不足时的跳转带上 deniedTab 标记，App.vue 读取后会自动关闭该无权限残留 Tab
-// 用户无任何可访问页面（无库存权限且非 admin）时跳 404，避免空壳布局
+/**
+ * 全局前置守卫。
+ *
+ * 权限判定收敛为一条规则（不再按页面写 if/else）：
+ *   1. 未登录 → 登录页
+ *   2. 已登录访问登录/注册页 → 首页
+ *   3. 404 页直接放行
+ *   4. 其余按 access.ts 的声明判定：有权限放行，无权限 → 退到第一个有权限的页面
+ *      （带上 deniedTab 标记驱动残留 Tab 清理）；一个页面权限都没有 → 404
+ *
+ * 新增页面只改 access.ts 一行，守卫本身不需要动。
+ */
 router.beforeEach(async (to, _from, next) => {
   const authStore = useAuthStore()
   const isPublic = to.meta?.public === true
 
   if (!isPublic && !authStore.isLoggedIn) {
     next({ name: 'Login', query: { redirect: to.fullPath } })
-  } else if (isPublic && authStore.isLoggedIn && (to.name === 'Login' || to.name === 'Register')) {
-    // 已登录时不允许访问登录/注册页，跳转首页
+    return
+  }
+  if (isPublic && authStore.isLoggedIn && (to.name === 'Login' || to.name === 'Register')) {
     next('/')
-  } else if (to.name === 'NotFound') {
-    // 404 页直接放行（未登录也可见，页面内提供回登录入口）
+    return
+  }
+  if (to.name === 'NotFound') {
     next()
-  } else if (to.meta?.requiresAdmin) {
-    // 旧缓存登录态可能缺 roles/permissions，先幂等补齐再判断
-    await authStore.ensureRoles()
-    await authStore.ensurePermissions()
-    if (!authStore.isAdmin) {
-      next({ name: 'NotFound' })
-    } else {
-      next()
+    return
+  }
+
+  // 只对受管控页面拉取权限（旧缓存登录态可能缺 roles/permissions，补齐后再判定）
+  const access = getPageAccess(to.path)
+  if (access) {
+    if (access.level === 'admin') {
+      await authStore.ensureRoles()
     }
-  } else if (to.meta?.perm) {
-    // 页面权限码校验（旧缓存缺 permissions 先补齐）
     await authStore.ensurePermissions()
-    if (!authStore.hasPerm(to.meta.perm as string)) {
-      // 目标即库存页时跳 404：不再放行兑底（空壳页面 + 空菜单的体验不可接受）；404 页提供回首页入口
-      if (to.path === '/inventory') {
-        next({ name: 'NotFound' })
-      } else {
-        // 其他无权限页：有库存权限则弹回库存页（deniedTab 标记驱动残留 Tab 清理），否则 404
-        if (authStore.hasPerm('page:inventory')) {
-          next({ path: '/inventory', query: { deniedTab: '1' } })
-        } else {
-          next({ name: 'NotFound' })
-        }
-      }
-    } else {
-      next()
-    }
+  }
+
+  const ctx = { isAdmin: authStore.isAdmin, hasPerm: authStore.hasPerm }
+  if (canAccess(access, ctx)) {
+    next()
+    return
+  }
+
+  // 无权限：退到第一个有权限的页面，而不是逐个页面写跳转规则
+  const fallback = firstAccessiblePath(ctx, to.path)
+  if (fallback) {
+    // deniedTab 标记驱动 App.vue 清理该无权限残留 Tab
+    next({ path: fallback, query: { deniedTab: '1' } })
   } else {
-    next()
+    next({ name: 'NotFound' })
   }
 })
 

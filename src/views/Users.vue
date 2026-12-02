@@ -1402,7 +1402,7 @@ onMounted(loadAccounts)
 }
 
 .log-timeline {
-  max-height: 420px;
+  /* max-height: 420px; */
   overflow-y: auto;
   padding: 4px 4px 0;
 }

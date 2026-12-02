@@ -4,6 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { Box, DataAnalysis, Refresh, ArrowDown, Lock, Fold, Expand, User, Setting, Key, ArrowRight, Avatar } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from './stores/auth'
+import { canAccess, getPageAccess } from './router/access'
 import { i18n } from './i18n'
 import LangSwitch from './components/LangSwitch.vue'
 import zhLocale from 'element-plus/es/locale/lang/zh-cn'
@@ -30,22 +31,13 @@ const isStandalonePage = computed(() => {
 })
 
   // ---------- Tab 权限自动清理 ----------
-  // admin 页面的 path 集合：当前用户非 admin 时，这些 Tab 不应存在（自动移除，免手动关闭）
-  const ADMIN_TAB_PATHS = ['/users', '/permissions', '/roles']
-
-  // 带 meta.perm 的 Tab 路径 → 权限码映射（与 router/index.ts 的 meta.perm 保持一致）
-  const PERM_TAB_PATHS: Record<string, string> = {
-    '/inventory': 'page:inventory',
-    '/users': 'page:users',
-    '/permissions': 'page:rbac',
-  }
+  // 权限规则统一来自 router/access.ts（与路由守卫同源），这里不再维护第二份 path→perm 映射
 
   /**
    * 按当前登录态过滤 Tab：
-   * - 非 admin：移除所有 admin 专属 Tab（账号/角色/权限管理）
-   * - 权限码缺失：移除对应无权限 Tab（admin 恒真不受影响）
    * - 未登录：清空全部
-   * 并持久化；若当前激活 Tab 被移除，自动切到幸存 Tab（优先库存页）
+   * - 其余：按 access.ts 的声明逐页判定（admin 页要求 admin；权限码页要求对应 perm）
+   * 并持久化；若当前激活 Tab 被移除，自动切到幸存 Tab
    */
   function enforceTabPermissions(): boolean {
     if (!authStore.isLoggedIn) {
@@ -56,15 +48,9 @@ const isStandalonePage = computed(() => {
       }
       return false
     }
+    const ctx = { isAdmin: authStore.isAdmin, hasPerm: authStore.hasPerm }
     const before = tabs.value.length
-    tabs.value = tabs.value.filter(tab => {
-      // admin 专属页：非 admin 一律移除（路由守卫 requiresAdmin 拦截）
-      if (ADMIN_TAB_PATHS.includes(tab.path)) return authStore.isAdmin
-      // 权限码控制页：无权限移除（admin 恒全量）
-      const perm = PERM_TAB_PATHS[tab.path]
-      if (perm && !authStore.hasPerm(perm)) return false
-      return true
-    })
+    tabs.value = tabs.value.filter(tab => canAccess(getPageAccess(tab.path), ctx))
     if (tabs.value.length !== before) {
       saveTabs()
       // 当前激活 Tab 被清理时，切到首个幸存 Tab；全部被清（无任何页面权限）时跳 404，不再硬保库存 Tab
@@ -92,36 +78,37 @@ const avatarText = computed(() => {
 
 // 菜单配置（titleKey 走 i18n；基础管理组仅对 admin 显示，置顶）
 // 支持两级结构：children 存在时为「基础管理」组菜单，子项为账号/权限管理
-// perm 字段与路由 meta.perm 一致：单项/子项按权限码显隐（admin 恒全量）
+// 显隐不在这里写权限码：统一由 router/access.ts 判定（与路由守卫、Tab 清理同源）
 interface MenuItem {
   path: string
   titleKey: string
   icon: any
-  perm?: string
   children?: MenuItem[]
 }
 
 const menuItems = computed<MenuItem[]>(() => {
+  const ctx = { isAdmin: authStore.isAdmin, hasPerm: authStore.hasPerm }
+  // 单页菜单声明：path 的能否显示由 access.ts 决定
+  const canShow = (path: string) => canAccess(getPageAccess(path), ctx)
+
   const items: MenuItem[] = []
-  if (authStore.hasPerm('page:inventory')) {
-    items.push({ path: '/inventory', titleKey: 'nav.inventory', icon: Box, perm: 'page:inventory' })
+  if (canShow('/inventory')) {
+    items.push({ path: '/inventory', titleKey: 'nav.inventory', icon: Box })
   }
-  if (authStore.isAdmin) {
-    // 基础管理（admin 专属，置顶）：账号管理 + 角色管理 + 权限管理子菜单
-    // 子项再按权限码过滤（admin 恒真全显示；预留未来非 admin 授 page 权限场景），全无权限时整组隐藏
-    const adminChildren = ([
-      { path: '/users', titleKey: 'nav.users', icon: User, perm: 'page:users' },
-      { path: '/roles', titleKey: 'nav.roles', icon: Avatar },
-      { path: '/permissions', titleKey: 'nav.permissions', icon: Key, perm: 'page:rbac' },
-    ] as MenuItem[]).filter(item => !item.perm || authStore.hasPerm(item.perm))
-    if (adminChildren.length) {
-      items.unshift({
-        path: '/basic',
-        titleKey: 'nav.basic',
-        icon: Setting,
-        children: adminChildren,
-      })
-    }
+  // 基础管理（admin 专属，置顶）：账号管理 + 角色管理 + 权限管理子菜单
+  // 子项同样按 access.ts 过滤（admin 恒真全显示），全无权限时整组隐藏
+  const adminChildren = ([
+    { path: '/users', titleKey: 'nav.users', icon: User },
+    { path: '/roles', titleKey: 'nav.roles', icon: Avatar },
+    { path: '/permissions', titleKey: 'nav.permissions', icon: Key },
+  ] as MenuItem[]).filter(item => canShow(item.path))
+  if (adminChildren.length) {
+    items.unshift({
+      path: '/basic',
+      titleKey: 'nav.basic',
+      icon: Setting,
+      children: adminChildren,
+    })
   }
   return items
 })
@@ -346,8 +333,8 @@ watch(() => i18n.locale, () => {
 <template>
   <!-- Element Plus 内置文案随语言切换 -->
   <el-config-provider :locale="elLocale">
-    <!-- 独立页面：登录/注册/修改密码 -->
-    <router-view v-if="isStandalonePage" />
+  <!-- 独立页面：登录/注册/修改密码 -->
+  <router-view v-if="isStandalonePage" />
 
   <!-- 主应用布局 -->
   <div v-else class="app-layout-premium">
@@ -360,8 +347,8 @@ watch(() => i18n.locale, () => {
             <el-icon><DataAnalysis /></el-icon>
           </div>
           <div class="brand-info">
-            <div class="brand-name">AllLink Data</div>
-            <div class="brand-version">Enterprise Console</div>
+            <div class="brand-name">AllLink</div>
+            <!-- <div class="brand-version">Enterprise Console</div> -->
           </div>
         </template>
         <!-- 折叠状态：图标 + 文案上下排列 -->

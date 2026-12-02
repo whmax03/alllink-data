@@ -29,39 +29,60 @@ const selectedWarehouseType = ref('')
 // 国内仓平台筛选条件
 const selectedDomesticPlatform = ref('')
 
-// ---------- 可用库存排序（服务端排序，对整个列表生效） ----------
-// '' = 默认（后端按 id 倒序，最新导入在前）；desc = 从大到小；asc = 从小到大
+// ---------- 列头排序（服务端排序，对整个列表生效） ----------
+// '' = 默认（后端按 id 倒序，最新导入在前）；desc = 从大到小 / 从晚到早；asc = 从小到大 / 从早到晚
 // 注意：列表是分页的，前端排序只会排「当前页」，必须交给后端排序
-type StockSortOrder = '' | 'desc' | 'asc'
-const stockSortOrder = ref<StockSortOrder>('')
+type SortOrder = '' | 'desc' | 'asc'
+/** 可排序字段：stock_qty 可用库存、inbound_at 入库时间 */
+type SortField = 'stock_qty' | 'inbound_at'
 
-/** 点击列头循环切换：默认 → 降序 → 升序 → 默认 */
-function toggleStockSort() {
-  stockSortOrder.value =
-    stockSortOrder.value === '' ? 'desc' :
-    stockSortOrder.value === 'desc' ? 'asc' : ''
+// 同一时刻只允许一列生效（两列同时排序会互相冲突），sortBy 记录当前生效的列
+const sortBy = ref<SortField | ''>('')
+const sortOrder = ref<SortOrder>('')
+
+/** 取某列的当前排序方向；非当前排序列返回 '' */
+function orderOf(field: SortField): SortOrder {
+  return sortBy.value === field ? sortOrder.value : ''
+}
+
+/**
+ * 点击列头循环切换：默认 → 降序 → 升序 → 默认
+ * 点另一列时从该列的「降序」开始，并把排序权切过去
+ */
+function toggleSort(field: SortField) {
+  if (sortBy.value !== field) {
+    sortBy.value = field
+    sortOrder.value = 'desc'
+  } else {
+    sortOrder.value =
+      sortOrder.value === '' ? 'desc' :
+      sortOrder.value === 'desc' ? 'asc' : ''
+    if (!sortOrder.value) sortBy.value = ''
+  }
   currentPage.value = 1
   loadInventory()
 }
 
-/** 排序图标：降序显示 SortDown、升序显示 SortUp、默认显示中性 Sort */
-const stockSortIcon = computed(() => {
-  if (stockSortOrder.value === 'desc') return SortDown
-  if (stockSortOrder.value === 'asc') return SortUp
+/** 列头图标：降序 SortDown、升序 SortUp、未生效 Sort（中性） */
+function sortIconOf(field: SortField) {
+  const order = orderOf(field)
+  if (order === 'desc') return SortDown
+  if (order === 'asc') return SortUp
   return Sort
-})
+}
 
 /** 列头 tooltip：说明当前状态与下一步点击的效果 */
-const stockSortTip = computed(() => {
-  if (stockSortOrder.value === 'desc') return t('inventory.sortDescTip')
-  if (stockSortOrder.value === 'asc') return t('inventory.sortAscTip')
-  return t('inventory.sortDefaultTip')
-})
+function sortTipOf(field: SortField) {
+  const order = orderOf(field)
+  if (order === 'desc') return field === 'stock_qty' ? t('inventory.sortDescTip') : t('inventory.inboundSortDescTip')
+  if (order === 'asc') return field === 'stock_qty' ? t('inventory.sortAscTip') : t('inventory.inboundSortAscTip')
+  return field === 'stock_qty' ? t('inventory.sortDefaultTip') : t('inventory.inboundSortDefaultTip')
+}
 
 /** 排序参数：未排序时不传，让后端走默认顺序 */
-const sortParams = computed<{ sort_by?: 'stock_qty'; sort_order?: 'asc' | 'desc' }>(() =>
-  stockSortOrder.value
-    ? { sort_by: 'stock_qty', sort_order: stockSortOrder.value }
+const sortParams = computed<{ sort_by?: SortField; sort_order?: 'asc' | 'desc' }>(() =>
+  sortBy.value && sortOrder.value
+    ? { sort_by: sortBy.value, sort_order: sortOrder.value }
     : {}
 )
 
@@ -72,10 +93,12 @@ const domesticPlatformOptions = computed(() => [
 ].filter(opt => authStore.hasPerm(`platform:${opt.value}`)))
 
 // 海外仓平台选项（按 platform:xxx 权限码过滤；admin 恒全量）
+// 欧洲速派捷原挂在亚马逊下，现为独立平台（数据与权限独立）
 const platformOptions = computed(() => [
   { label: '亚马逊', value: '亚马逊' },
+  { label: '欧洲速派捷', value: '欧洲速派捷' },
   { label: 'eBay', value: 'eBay' },
-  { label: 'Shopee', value: 'Shopee' },
+  { label: 'Shopee & Lazada', value: 'Shopee' },
   { label: 'Tiktok', value: 'Tiktok' },
 ].filter(opt => authStore.hasPerm(`platform:${opt.value}`)))
 
@@ -128,12 +151,11 @@ const countryOptions = computed(() => {
   return selectedPlatform.value ? (countryMap[selectedPlatform.value] || []) : []
 })
 
-// 仓库类型选项（主要用于亚马逊平台）
+// 仓库类型选项（仅亚马逊平台使用；派速捷德国 已独立为「欧洲速派捷」平台，不在此列）
 const warehouseTypeOptions = [
   { label: '中邮英国', value: '中邮英国' },
   { label: '中邮德国', value: '中邮德国' },
   { label: 'VC海外仓德国站', value: 'VC海外仓德国站' },
-  { label: '派速捷德国', value: '派速捷德国' },
   { label: '字米美国', value: '字米美国' },
   // { label: 'FBA德国', value: 'FBA德国' },
   { label: '字米前置转运仓美国', value: '字米前置转运仓美国' },
@@ -142,14 +164,18 @@ const warehouseTypeOptions = [
 // 亚马逊平台：使用 warehouse_type 搜索
 const isAmazon = computed(() => selectedPlatform.value === '亚马逊')
 
+// 欧洲速派捷：独立平台，目录下只有「派速捷德国」一个仓，没有必要再让用户选仓库类型，
+// 选中平台即查该平台全部库存（后端按 platform 过滤已经足够精准）
+const isEuropeSpeedy = computed(() => selectedPlatform.value === '欧洲速派捷')
+
 // 金蝶平台：独立平台，只有 platform 参数，无 warehouse_type / country
 const isKingdee = computed(() => selectedPlatform.value === '金蝶')
 
 // 是否需要显示仓库类型选择器（仅亚马逊）
 const showWarehouseType = computed(() => isAmazon.value)
 
-// 是否需要显示国家选择器（非亚马逊且非金蝶，且已选平台）
-const showCountry = computed(() => !isAmazon.value && !isKingdee.value && !!selectedPlatform.value)
+// 是否需要显示国家选择器（非仓库类型筛选平台、非金蝶，且已选平台）
+const showCountry = computed(() => !showWarehouseType.value && !isKingdee.value && !!selectedPlatform.value && !isEuropeSpeedy.value)
 
 // 统计数据
 const stats = computed(() => {
@@ -180,14 +206,15 @@ async function loadInventory() {
       res = await queryApi.domesticInventory(params)
     } else {
       // 海外仓：根据平台类型传递不同筛选参数
-      // 所有平台都传 platform；亚马逊额外支持 warehouse_type；非亚马逊非金蝶额外支持 country
+      // 所有平台都传 platform；仅亚马逊额外支持 warehouse_type；
+      // 其余平台（eBay / Shopee / Tiktok / 欧洲速派捷）额外支持 country
       if (selectedPlatform.value) {
         params.platform = selectedPlatform.value
       }
-      if (isAmazon.value && selectedWarehouseType.value) {
+      if (showWarehouseType.value && selectedWarehouseType.value) {
         params.warehouse_type = selectedWarehouseType.value
       }
-      if (!isAmazon.value && !isKingdee.value && selectedCountry.value) {
+      if (showCountry.value && selectedCountry.value) {
         params.country = selectedCountry.value
       }
       res = await queryApi.overseasInventory(params)
@@ -359,9 +386,9 @@ const currentFilters = computed(() => {
   return {
     sku: searchSku.value || undefined,
     platform: selectedPlatform.value || undefined,
-    // 亚马逊用 warehouse_type（仓库类型）筛选，其他平台用 country；金蝶两者都不用
-    warehouse_type: isAmazon.value ? (selectedWarehouseType.value || undefined) : undefined,
-    country: (!isAmazon.value && !isKingdee.value) ? (selectedCountry.value || undefined) : undefined,
+    // 亚马逊用 warehouse_type（仓库类型）筛选，其余海外平台用 country；金蝶两者都不用
+    warehouse_type: showWarehouseType.value ? (selectedWarehouseType.value || undefined) : undefined,
+    country: showCountry.value ? (selectedCountry.value || undefined) : undefined,
   }
 })
 
@@ -482,6 +509,199 @@ function saveBlob(blob: Blob, filename: string) {
   document.body.removeChild(a)
   // 稍后释放，避免部分浏览器下载中断
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+// ---------- 库存详情弹窗（按入库批次展开） ----------
+// 支持两种数据源，后端统一成同一份接口返回：
+//   · 字米美国「一件代发库存」— 纵向展开表，一行一个入库批次
+//   · 字米前置转运仓美国 — 两个 Sheet，批次按 (sku, 货架) 从「库存明细信息」取
+// 列表接口为了瘦身，raw_data.rows 只带第一行，所以批次明细要进弹窗时单独请求 /inventory/detail/{id}。
+
+const detailDialogVisible = ref(false)
+// 当前查看的行（标题区展示 SKU / 品名 / 仓库）
+const detailTarget = ref<any>(null)
+// 弹窗批次数据（来自详情接口），加载中/失败状态分开管理，避免弹窗闪现「无批次」
+const detailLoading = ref(false)
+const detailBatches = ref<any[]>([])
+
+/**
+ * 哪些数据源提供入库批次明细（按入库批次展开）。
+ * 用白名单而不是「有 rows 就放行」：rows[0] 是所有来源都有的业务行，
+ * 用它判断会让每个仓库都冒出可点击入口，点开却是空的。
+ * 库龄视图的判定见下方 hasAgeBuckets()。
+ */
+const DETAIL_WAREHOUSE_TYPES = ['字米美国', '字米前置转运仓美国']
+
+/** 存放天数分档：久未动销的批次要能一眼看出（>=180 天橙、>=365 天红） */
+function ageOfDays(days: number): 'primary' | 'warning' | 'danger' {
+  if (days >= 365) return 'danger'
+  if (days >= 180) return 'warning'
+  return 'primary'
+}
+
+/**
+ * 详情接口返回的批次 → 表格行。
+ * count > 1 表示源表里这条记录重复出现了 N 次（库中 raw_data.rows 保留全部原始行，
+ * 后端只在返回时折叠），页面把重复次数标出来，避免用户以为数据丢了。
+ */
+const detailRows = computed<any[]>(() =>
+  detailBatches.value.map((r: any) => ({
+    inboundId: r.inbound_id || '-',
+    shelf: r.shelf || '-',
+    qty: r.qty === '' || r.qty == null ? '-' : r.qty,
+    inboundTime: r.inbound_time || '-',
+    // 存放天数可能是字符串，统一转数字用于分档，非数字时按 null 处理
+    days: Number(r.days) >= 0 ? Number(r.days) : null,
+    count: Number(r.count) > 1 ? Number(r.count) : 0,
+  }))
+)
+
+/** 源表原始行数（折叠前），用于在底部说明「重复了多少行」 */
+const detailRawRows = ref(0)
+/** 详情接口返回的代表货架（列表行拿不到时兜底） */
+const detailShelf = ref('')
+
+// ---------- 库龄分档（Shopee 亚马逊 马来西亚/泰国「仓内总库存」表） ----------
+// 数据直接取自列表行自带的 raw_data（列表接口已经返回，行对象上也被平铺了一份），
+// 点开弹窗时**不发任何请求**，纯前端读字段即可。
+const AGE_BUCKET_LABELS = ['0-30天', '31-60天', '61-90天', '91-120天',
+  '121-150天', '151-180天', '181-360天', '360天以上']
+
+// 档位越旧越红：与「存放天数」标签的语义保持一致
+const AGE_BUCKET_LEVEL: Record<string, string> = {
+  '0-30天': 'fresh', '31-60天': 'normal', '61-90天': 'normal',
+  '91-120天': 'warn', '121-150天': 'warn', '151-180天': 'warn',
+  '181-360天': 'stale', '360天以上': 'danger',
+}
+
+/** 取字段：优先平铺行，再回落 raw_data（列表接口两种都带，翻一遍更稳） */
+function pickRawField(row: any, key: string): any {
+  if (row && row[key] !== undefined) return row[key]
+  return row?.raw_data ? row.raw_data[key] : undefined
+}
+
+/**
+ * 该行是否有库龄分档数据。
+ * 判定依据是「有没有 8 个档位字段中的任意一个」，不依赖仓库名/平台名——
+ * Shopee 亚马逊 马来西亚/泰国 等都是同一套表头，名字变来变去反而容易漏。
+ */
+function hasAgeBuckets(row: any): boolean {
+  return AGE_BUCKET_LABELS.some((k) => pickRawField(row, k) !== undefined)
+}
+
+/** 当前行是否走库龄视图（批次白名单仓库优先走批次，避免字米系列被误判） */
+const isAgeView = computed(() => {
+  const row = detailTarget.value
+  if (!row) return false
+  if (DETAIL_WAREHOUSE_TYPES.includes(row?.warehouse?.warehouse_type)) return false
+  return hasAgeBuckets(row)
+})
+
+function canShowDetail(row: any): boolean {
+  return DETAIL_WAREHOUSE_TYPES.includes(row?.warehouse?.warehouse_type) || hasAgeBuckets(row)
+}
+
+/** 8 档明细：数量、占比都在这里算好，模板只负责渲染 */
+const ageRows = computed(() => {
+  const row = detailTarget.value
+  if (!row) return []
+  return AGE_BUCKET_LABELS
+    .filter((label) => pickRawField(row, label) !== undefined)
+    .map((label) => {
+      const raw = pickRawField(row, label)
+      const qty = Number(raw)
+      return {
+        label,
+        raw,
+        qty: Number.isFinite(qty) ? qty : 0,
+        level: AGE_BUCKET_LEVEL[label] || 'normal',
+      }
+    })
+})
+
+/** 8 档合计（源表「仓内总库存」可能大于它，两者都展示，不做相等校验） */
+const ageTotal = computed(() => ageRows.value.reduce((s, r) => s + r.qty, 0))
+
+/** 占比按 8 档合计算，全为 0 时给 0，避免除零 */
+function ageShare(qty: number): number {
+  return ageTotal.value > 0 ? qty / ageTotal.value : 0
+}
+
+/** 仓内总库存：源表字段原值，拿不到就退回列表库存数 */
+const ageStockTotal = computed(() => {
+  const v = pickRawField(detailTarget.value, '仓内总库存')
+  return v === undefined || v === null || v === '' ? null : v
+})
+
+/** 库龄超过 90 天的量：跨境仓压货的主要风险指标 */
+const ageOver90 = computed(() =>
+  ageRows.value
+    .filter((r) => ['91-120天', '121-150天', '151-180天', '181-360天', '360天以上'].includes(r.label))
+    .reduce((s, r) => s + r.qty, 0)
+)
+
+/** 360 天以上：基本等于死库存，单独提示 */
+const ageOver365 = computed(() => {
+  const hit = ageRows.value.find((r) => r.label === '360天以上')
+  return hit ? hit.qty : 0
+})
+
+/** 库龄档位配色 class */
+function ageLevelClass(level: string): string {
+  return `age-${level}`
+}
+
+function loadDetail(row: any) {
+  detailBatches.value = []
+  detailShelf.value = row?.货架 || row?.raw_data?.货架 || ''
+  detailLoading.value = false
+  // 库龄视图：数据全在行自带的 raw_data 里，不请求接口
+  if (isAgeView.value) return
+  fetchBatches(row)
+}
+
+/** 批次视图才走接口（列表接口裁剪过 rows，明细必须单独取） */
+async function fetchBatches(row: any) {
+  detailLoading.value = true
+  detailRawRows.value = 0
+  try {
+    const { data } = await inventoryApi.detail(row.id)
+    if (data.code === 200 || data.success) {
+      detailBatches.value = (data.data && data.data.rows) || []
+      detailRawRows.value = Number(data.data?.rawRows) || detailBatches.value.length
+      detailShelf.value = data.data?.shelf || detailShelf.value
+    } else {
+      ElMessage.error(t('inventory.detailLoadFailed'))
+    }
+  } catch (e) {
+    console.error('加载库存详情失败', e)
+    ElMessage.error(t('inventory.detailLoadFailed'))
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+/** 各批次库存合计（与列表里的「库存总数」口径不同，这是按批次累加的实际在库量） */
+const detailTotalQty = computed(() =>
+  detailRows.value.reduce((sum, r) => sum + (Number(r.qty) || 0) * (Number(r.count) || 1), 0)
+)
+
+/** 原始入库批次数（折叠前），让底部文案与「源表共 XX 行」口径一致 */
+const detailBatchCount = computed(() =>
+  detailRows.value.reduce((sum, r) => sum + (Number(r.count) || 1), 0)
+)
+
+/** 存放最久的批次数（用于弹窗提示「存在 XX 天以上库存」） */
+const detailMaxDays = computed(() =>
+  detailRows.value.reduce((max, r) => (r.days != null && r.days > max ? r.days : max), 0)
+)
+
+function openDetailDialog(row: any) {
+  // 兜底：不在白名单的数据源不响应点击（正常渲染时不会出现入口）
+  if (!canShowDetail(row)) return
+  detailTarget.value = row
+  detailDialogVisible.value = true
+  loadDetail(row)
 }
 
 onMounted(loadInventory)
@@ -656,7 +876,7 @@ onMounted(loadInventory)
               />
             </el-select>
 
-            <!-- 非亚马逊且非金蝶平台：显示 country 筛选 -->
+            <!-- 非亚马逊非金蝶平台：显示 country 筛选 -->
             <el-select
               v-else-if="showCountry"
               v-model="selectedCountry"
@@ -725,12 +945,14 @@ onMounted(loadInventory)
           </el-table-column>
           <el-table-column prop="warehouse_name" :label="t('inventory.warehouseType')" min-width="150">
             <template #default="{ row }">
-              <span class="warehouse-text"><el-icon><Ship /></el-icon> {{ row.warehouse.code }}</span>
+              <!-- 空仓库：Shopee 印尼源表没有仓库列，SKU 在库里匹配不上时后端把仓库置空 -->
+              <span v-if="row.is_warehouse_empty || !row.warehouse?.code" class="warehouse-empty">-</span>
+              <span v-else class="warehouse-text"><el-icon><Ship /></el-icon> {{ row.warehouse.code }}</span>
             </template>
           </el-table-column>
           <el-table-column prop="warehouse_type" :label="t('inventory.platform')" min-width="120" align="center">
             <template #default="{ row }">
-              <el-tag v-if="row.warehouse.platform" size="small" effect="plain">{{ row.warehouse.platform }}</el-tag>
+              <el-tag v-if="row.warehouse?.platform" size="small" effect="plain">{{ row.warehouse.platform }}</el-tag>
               <span v-else>-</span>
             </template>
           </el-table-column>
@@ -749,18 +971,23 @@ onMounted(loadInventory)
             <template #header>
               <div class="sort-header">
                 <span>{{ t('inventory.available') }}</span>
-                <el-tooltip :content="stockSortTip" placement="top">
+                <el-tooltip :content="sortTipOf('stock_qty')" placement="top">
                   <el-icon
-                    :class="['sort-icon', { active: !!stockSortOrder }]"
-                    @click="toggleStockSort"
+                    :class="['sort-icon', { active: !!orderOf('stock_qty') }]"
+                    @click="toggleSort('stock_qty')"
                   >
-                    <component :is="stockSortIcon" />
+                    <component :is="sortIconOf('stock_qty')" />
                   </el-icon>
                 </el-tooltip>
               </div>
             </template>
             <template #default="{ row }">
-              <span :class="['stock-value', getStockColor(row.stock_qty)]">
+              <!-- 仅「字米美国」可点击查看入库批次详情；其余仓库保持纯文本，不加手型/下划线 -->
+              <span
+                class="stock-value"
+                :class="[getStockColor(row.stock_qty), { 'detail-trigger': canShowDetail(row) }]"
+                @click="openDetailDialog(row)"
+              >
                 {{ row.stock_qty }}
               </span>
             </template>
@@ -812,6 +1039,33 @@ onMounted(loadInventory)
               <span class="time-text">{{ row.imported_at ? dayjs(row.imported_at).format('YYYY-MM-DD HH:mm:ss') : '-' }}</span>
             </template>
           </el-table-column>
+          <!-- 入库时间：后端字段尚未提供，先占位显示 '-'；字段就绪后把 inbound_at 换成本字段即可 -->
+          <el-table-column prop="inbound_at" :label="t('inventory.inboundAt')" min-width="170">
+            <!-- 列头排序开关：点击循环 默认 → 从晚到早 → 从早到晚（服务端排序，整表生效） -->
+            <template #header>
+              <div class="sort-header sort-header-left">
+                <span>{{ t('inventory.inboundAt') }}</span>
+                <el-tooltip :content="sortTipOf('inbound_at')" placement="top">
+                  <el-icon
+                    :class="['sort-icon', { active: !!orderOf('inbound_at') }]"
+                    @click="toggleSort('inbound_at')"
+                  >
+                    <component :is="sortIconOf('inbound_at')" />
+                  </el-icon>
+                </el-tooltip>
+              </div>
+            </template>
+            <template #default="{ row }">
+              <!-- 仅「字米美国」可点击查看入库批次详情（同可用库存列） -->
+              <span
+                class="time-text"
+                
+                @click="openDetailDialog(row)"
+              >
+                {{ row.inbound_at ? dayjs(row.inbound_at).format('YYYY-MM-DD HH:mm:ss') : '-' }}
+              </span>
+            </template>
+          </el-table-column>
         </el-table>
       </div>
 
@@ -856,6 +1110,151 @@ onMounted(loadInventory)
         <el-button type="primary" round :loading="remarkSaving" @click="saveRemark">
           {{ t('common.save') }}
         </el-button>
+      </template>
+    </el-dialog>
+    <!-- 库存详情弹窗：按入库批次展开 raw_data.rows，或按库龄分档（Shopee 仓内总库存） -->
+    <el-dialog
+      v-model="detailDialogVisible"
+      :title="isAgeView ? t('inventory.ageTitle') : t('inventory.detailTitle')"
+      width="720px"
+      destroy-on-close
+    >
+      <!-- 目标 SKU 信息 -->
+      <div class="detail-dialog-head">
+        <div class="detail-sku-row">
+          <span class="detail-label">SKU</span>
+          <code class="code-text">{{ detailTarget?.sku || '-' }}</code>
+          <el-icon
+            v-if="detailTarget?.sku"
+            class="copy-icon"
+            :title="t('inventory.copy')"
+            @click="copySku(detailTarget.sku)"
+          >
+            <CopyDocument />
+          </el-icon>
+        </div>
+        <div class="detail-meta-row">
+          <span class="detail-label">{{ t('inventory.productName') }}</span>
+          <span class="detail-meta-text">{{ detailTarget?.name_cn || detailTarget?.name_en || '-' }}</span>
+          <span class="detail-label" style="margin-left: 16px">{{ t('inventory.warehouseType') }}</span>
+          <!-- 空仓库（SKU 在库里匹配不上）：后端把 name/code 返回 null，这里直接显示 - -->
+          <span class="detail-meta-text">{{ detailTarget?.is_warehouse_empty ? '-' : (detailTarget?.warehouse?.name || detailTarget?.warehouse?.code || '-') }}</span>
+        </div>
+        <!-- 货架：来自列表行的 raw_data（raw_data.rows[0].货架 会被平铺到行对象上） -->
+        <div v-if="detailTarget?.货架 || detailShelf" class="detail-meta-row">
+          <span class="detail-label">{{ t('inventory.detailShelf') }}</span>
+          <span class="detail-meta-text">{{ detailTarget?.货架 || detailShelf }}</span>
+        </div>
+        <!-- 仓内总库存：源表原值（可能大于 8 档之合），拿不到就展示 8 档合计 -->
+        <div v-if="isAgeView" class="detail-meta-row">
+          <span class="detail-label">{{ t('inventory.ageTotalLabel') }}</span>
+          <span class="detail-meta-text">{{ ageStockTotal ?? ageTotal }}</span>
+          <span v-if="ageOver365 > 0" class="age-danger-tip">
+            {{ t('inventory.ageOver365Tip').replace('{qty}', String(ageOver365)) }}
+          </span>
+          <span v-else-if="ageOver90 > 0" class="age-warn-tip">
+            {{ t('inventory.ageOldTip').replace('{qty}', String(ageOver90)) }}
+          </span>
+        </div>
+      </div>
+
+      <!-- 库龄分档：8 个区间的库存量与占比（bar 宽度即占比，一眼看出压货段） -->
+      <div v-if="isAgeView" class="age-panel">
+        <div v-if="ageRows.length" class="age-list">
+          <div v-for="r in ageRows" :key="r.label" class="age-item">
+            <span class="age-label">{{ r.label }}</span>
+            <div class="age-bar-wrap">
+              <div
+                :class="['age-bar', ageLevelClass(r.level)]"
+                :style="{ width: (ageShare(r.qty) * 100).toFixed(2) + '%' }"
+              />
+            </div>
+            <span class="age-qty">{{ r.qty }}</span>
+            <span class="age-share">{{ (ageShare(r.qty) * 100).toFixed(1) }}%</span>
+          </div>
+        </div>
+        <el-empty v-else :description="t('inventory.ageEmpty')" :image-size="80" />
+      </div>
+
+      <!-- 批次明细表（数据来自详情接口，加载中先占位避免闪「无批次」） -->
+      <el-table
+        v-if="detailRows.length"
+        :data="detailRows"
+        size="small"
+        max-height="380"
+        class="detail-table"
+      >
+        <el-table-column prop="inboundId" :label="t('inventory.detailInboundId')" min-width="130" align="center">
+          <template #default="{ row }">
+            <code class="code-text">{{ row.inboundId }}</code>
+          </template>
+        </el-table-column>
+        <!-- 货架：字米前置转运仓按货架位分批，这是它最关键的定位信息 -->
+        <el-table-column prop="shelf" :label="t('inventory.detailShelf')" min-width="100" align="center">
+          <template #default="{ row }">
+            <span class="shelf-text">{{ row.shelf }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="qty" :label="t('inventory.detailQty')" min-width="100" align="right">
+          <template #default="{ row }">
+            <span :class="['stock-value', Number(row.qty) > 0 ? 'success' : 'danger']">{{ row.qty }}</span>
+          </template>
+        </el-table-column>
+         <!-- 相同记录数：源表里这条记录出现了几次。库中原始行完整保留，这里只是合并显示，
+             标出来避免用户以为数据少了 -->
+        <el-table-column :label="t('inventory.detailRepeat')" min-width="110" align="center">
+          <template #default="{ row }">
+            <span v-if="row.count" class="detail-repeat">×{{ row.count }}</span>
+            <span v-else class="detail-repeat-none">1</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="inboundTime" :label="t('inventory.detailInboundTime')" min-width="120" align="center">
+          <template #default="{ row }">
+            <span class="time-text">{{ row.inboundTime }}</span>
+          </template>
+        </el-table-column>
+        <!-- <el-table-column prop="days" :label="t('inventory.detailAgeDays')" min-width="110" align="center">
+          <template #default="{ row }">
+            <el-tag
+              v-if="row.days != null"
+              :type="ageOfDays(row.days)"
+              size="small"
+              effect="light"
+            >
+              {{ row.days }}
+            </el-tag>
+            <span v-else>-</span>
+          </template>
+        </el-table-column> -->
+       
+      </el-table>
+
+      <!-- 接口返回空批次（该行没有入库批次记录） -->
+      <el-empty
+        v-else-if="!detailLoading && !isAgeView"
+        :description="t('inventory.detailEmpty')"
+        :image-size="80"
+      />
+      <!-- 加载中：占位，避免空态与「加载中」互相闪烁 -->
+      <div v-else-if="!isAgeView" v-loading="true" class="detail-loading-placeholder" />
+
+      <template #footer>
+        <div class="detail-footer">
+          <span v-if="isAgeView && ageRows.length" class="detail-summary">
+            {{ t('inventory.ageTotal').replace('{qty}', String(ageTotal)) }}
+          </span>
+          <span v-else-if="detailRows.length" class="detail-summary">
+            {{ t('inventory.detailSummary')
+              .replace('{batches}', String(detailBatchCount))
+              .replace('{qty}', String(detailTotalQty))
+               }}
+            <!-- 源表存在大量重复行时，说明折叠前后的差异（库里存的是原始行，一条没丢） -->
+            <!-- <template v-if="detailRawRows > detailRows.length">
+              {{ t('inventory.detailRawRowsTip').replace('{raw}', String(detailRawRows)) }}
+            </template> -->
+          </span>
+          <el-button round @click="detailDialogVisible = false">{{ t('common.close') }}</el-button>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -1144,6 +1543,13 @@ onMounted(loadInventory)
   font-weight: 500;
 }
 
+/* 空仓库：SKU 在库里匹配不上，仓库列留空，用浅色 -
+   与「有仓库」的深灰区分开，避免误以为是数据丢失 */
+.warehouse-empty {
+  color: #cbd5e1;
+  font-weight: 500;
+}
+
 .stock-value {
   font-weight: 700;
   font-family: 'Inter', sans-serif;
@@ -1153,6 +1559,181 @@ onMounted(loadInventory)
 .stock-value.warning { color: #f59e0b; }
 .stock-value.danger { color: #ef4444; }
 
+/* 可点击的单元格：悬停给出下划线与手型，提示「点开有详情」 */
+.detail-trigger {
+  cursor: pointer;
+  border-bottom: 1px dashed transparent;
+  transition: border-color 0.15s, opacity 0.15s;
+   border-bottom-color: currentColor;
+  opacity: 0.85;
+}
+
+.detail-trigger:hover {
+  border-bottom-color: currentColor;
+  opacity: 0.85;
+}
+
+/* ---------- 库存详情弹窗 ---------- */
+/* 货架号：等宽字体，便于快速比对位置 */
+.shelf-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #334155;
+}
+
+/* 源表重复次数标记：有重复时用橙色提示，单行用灰色弱化 */
+.detail-repeat {
+  color: #f59e0b;
+  font-weight: 600;
+}
+.detail-repeat-none {
+  color: #94a3b8;
+}
+
+/* 详情接口请求期间的高度占位，防止弹窗从「空态」跳到「有数据」时高度抖一下 */
+.detail-loading-placeholder {
+  height: 120px;
+}
+
+/* ---------- 库龄分档面板（Shopee 仓内总库存） ---------- */
+.age-panel {
+  padding: 4px 2px;
+}
+
+.age-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 一行一档：标签固定宽 → 条形占满中间 → 数量/占比右对齐，8 行天然对齐 */
+.age-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.age-label {
+  flex: 0 0 84px;
+  font-size: 13px;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.age-bar-wrap {
+  flex: 1 1 auto;
+  height: 14px;
+  background: #f1f5f9;
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+/* 宽度按占比给，最窄 2px 保证 0.1% 的档也看得见位置 */
+.age-bar {
+  height: 100%;
+  /* min-width: 2px; */
+  border-radius: 7px;
+  transition: width 0.35s ease;
+}
+.age-fresh {
+  background: linear-gradient(90deg, #34d399, #10b981);
+}
+.age-normal {
+  background: linear-gradient(90deg, #60a5fa, #3b82f6);
+}
+.age-warn {
+  background: linear-gradient(90deg, #fbbf24, #f59e0b);
+}
+.age-stale {
+  background: linear-gradient(90deg, #fb923c, #f97316);
+}
+.age-danger {
+  background: linear-gradient(90deg, #f87171, #ef4444);
+}
+
+.age-qty {
+  flex: 0 0 72px;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+  font-variant-numeric: tabular-nums;
+}
+
+.age-share {
+  flex: 0 0 56px;
+  text-align: right;
+  font-size: 12px;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 压货提示：>90 天橙色、>360 天红色，直接挂在仓内总库存那一行右侧 */
+.age-warn-tip {
+  margin-left: 12px;
+  font-size: 12px;
+  color: #f59e0b;
+}
+
+.age-danger-tip {
+  margin-left: 12px;
+  font-size: 12px;
+  color: #ef4444;
+}
+
+.detail-dialog-head {
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.detail-sku-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.detail-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.detail-label {
+  color: #94a3b8;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.detail-meta-text {
+  color: #334155;
+  font-size: 13px;
+  font-weight: 500;
+  word-break: break-all;
+}
+
+.detail-table {
+  border: 1px solid #eef2f7;
+  border-radius: 8px;
+}
+
+.detail-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* 批次汇总：批次数 / 在库量 / 最长存放天数 */
+.detail-summary {
+  color: #64748b;
+  font-size: 14px;
+  text-align: left;
+}
+
 /* 列头排序开关：文字 + 排序图标同行，右对齐贴合数值列 */
 .sort-header {
   display: flex;
@@ -1160,6 +1741,11 @@ onMounted(loadInventory)
   justify-content: flex-end;
   gap: 4px;
   width: 100%;
+}
+
+/* 左对齐列的列头（入库时间等文本列），图标紧跟文字 */
+.sort-header-left {
+  justify-content: flex-start;
 }
 
 .sort-icon {

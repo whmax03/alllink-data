@@ -70,6 +70,7 @@ const permTree = computed<TreeNode[]>(() => [
             code: 'tab:overseas',
             children: [
               { key: 'platform:亚马逊', label: permName('platform:亚马逊'), code: 'platform:亚马逊' },
+              { key: 'platform:欧洲速派捷', label: permName('platform:欧洲速派捷'), code: 'platform:欧洲速派捷' },
               { key: 'platform:eBay', label: permName('platform:eBay'), code: 'platform:eBay' },
               { key: 'platform:Shopee', label: permName('platform:Shopee'), code: 'platform:Shopee' },
               { key: 'platform:Tiktok', label: permName('platform:Tiktok'), code: 'platform:Tiktok' },
