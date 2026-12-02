@@ -177,6 +177,32 @@ const showWarehouseType = computed(() => isAmazon.value)
 // 是否需要显示国家选择器（非仓库类型筛选平台、非金蝶，且已选平台）
 const showCountry = computed(() => !showWarehouseType.value && !isKingdee.value && !!selectedPlatform.value && !isEuropeSpeedy.value)
 
+// eBay 专属列（库龄 / 库龄段内最大库龄）：仅海外仓 + 选中 eBay 平台时展示。
+// 数据直接取自行上被平铺的 raw_data（旧版表头没有这两列，显示 '-'）
+const showEbayAge = computed(() => activeTab.value === 'overseas' && selectedPlatform.value === 'eBay')
+
+// 中邮英国 / 中邮德国 专属：库龄列（亚马逊平台下展示；其他仓库行该列为 '-'）。
+// 中邮英国的 raw_data 是「反复上架快照」合并行，库龄分段（如 31-60）比首行天数更有代表性，
+// 所以优先显示 库龄分段，回退 库龄；中邮德国源表没有库龄字段，只能显示 '-'。
+const showPostAge = computed(() => activeTab.value === 'overseas' && selectedPlatform.value === '亚马逊')
+
+/** 中邮仓的库龄展示：库龄分段优先，回退库龄天数；都没有则 '-' */
+function formatAge(row: any): string {
+  const src = row?.raw_data || row || {}
+  const bucket = Array.isArray(src.库龄分段) ? src.库龄分段.join('/') : src.库龄分段
+  return String(row?.库龄 || bucket  || '') || '-'
+}
+
+// 欧洲速派捷专属：库龄列。raw_data 由读取器写入 库龄 / 库龄列表 / 最大库龄，
+// 合并批次后取各批「最大库龄」（单批次时与 库龄 相同），单位是天。
+const showSpeedyAge = computed(() => activeTab.value === 'overseas' && selectedPlatform.value === '欧洲速派捷')
+
+/** 欧洲速派捷库龄：最大库龄优先（多批次取最旧），回退库龄；没有则 '-' */
+function speedyAgeOf(row: any): string {
+  const src = row?.raw_data || row || {}
+  return String(src.库龄 ?? src.最大库龄 ?? '') || '-'
+}
+
 // 统计数据
 const stats = computed(() => {
   return {
@@ -992,6 +1018,29 @@ onMounted(loadInventory)
               </span>
             </template>
           </el-table-column>
+          <!-- eBay 专属：库龄 / 库龄段内最大库龄（数据源 raw_data，旧版表头没有这两列则显示 '-'） -->
+          <el-table-column v-if="showEbayAge" prop="库龄" :label="t('inventory.ebayAgeBucket')" min-width="130" align="center">
+            <template #default="{ row }">
+              <span>{{ row.库龄 || '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="showEbayAge" prop="库龄段内最大库龄" :label="t('inventory.ebayAgeMax')" min-width="150" align="center">
+            <template #default="{ row }">
+              <span>{{ row.库龄段内最大库龄 || '-' }}</span>
+            </template>
+          </el-table-column>
+          <!-- 亚马逊中邮英国/中邮德国：库龄（raw_data.库龄分段 优先，回退 库龄 天数；中邮德国源表无该列，显示 '-'） -->
+          <el-table-column v-if="showPostAge" prop="库龄" :label="t('inventory.ebayAgeBucket')" min-width="130" align="center">
+            <template #default="{ row }">
+              <span>{{ formatAge(row) }}</span>
+            </template>
+          </el-table-column>
+          <!-- 欧洲速派捷：库龄（raw_data.最大库龄，天；单批次时等于库龄） -->
+          <el-table-column v-if="showSpeedyAge" prop="库龄" :label="t('inventory.ageDays')" min-width="110" align="center">
+            <template #default="{ row }">
+              <span>{{ speedyAgeOf(row) }}</span>
+            </template>
+          </el-table-column>
           <!-- <el-table-column prop="in_transit_qty" label="在途库存" min-width="100" align="right">
             <template #default="{ row }">
               <span style="color: #94a3b8">{{ row.in_transit_qty || 0 }}</span>
@@ -1002,7 +1051,8 @@ onMounted(loadInventory)
               <span style="color: #f59e0b">{{ row.reserved_qty || 0 }}</span>
             </template>
           </el-table-column> -->
-          <el-table-column prop="stock_unit" :label="t('inventory.unit')" min-width="120" align="center">
+          <!-- 单位：仅国内仓展示；海外仓各平台源表没有稳定的单位字段，不再展示 -->
+          <el-table-column v-if="activeTab === 'domestic'" prop="stock_unit" :label="t('inventory.unit')" min-width="120" align="center">
              <template #default="{ row }">
                <span >{{ row.stock_unit || row.产品单位 || row.库存主单位 || '-' }}</span>
              </template>
