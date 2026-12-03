@@ -989,7 +989,7 @@ onMounted(loadInventory)
           </el-table-column>
            <el-table-column prop="unified_sku" :label="t('inventory.barcode')" min-width="150" show-overflow-tooltip >
             <template #default="{ row }">
-              {{ row.产品条码 || row.条码 || '-' }}
+              {{ row.产品条码 || row.条码 || row.spec || '-' }}
             </template>
           </el-table-column>
           <el-table-column :label="t('inventory.available')" min-width="100" align="right">
