@@ -2,7 +2,7 @@
 import { ref, onMounted, watch, computed } from 'vue'
 import { queryApi, inventoryApi, type InventoryExportParams } from '../api'
 import dayjs from 'dayjs'
-import { Box, Ship, Location, Refresh, Search, CopyDocument, EditPen, Download, SortDown, SortUp, Sort } from '@element-plus/icons-vue'
+import { Box, Ship, Location, Refresh, RefreshLeft, Search, CopyDocument, EditPen, Download, SortDown, SortUp, Sort } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { i18n } from '../i18n'
 import { useAuthStore } from '../stores/auth'
@@ -271,6 +271,17 @@ async function loadInventory() {
 }
 
 function handleSearch() {
+  currentPage.value = 1
+  loadInventory()
+}
+
+// 重置：清空所有筛选条件后重新查询
+function handleReset() {
+  searchSku.value = ''
+  selectedPlatform.value = ''
+  selectedCountry.value = ''
+  selectedWarehouseType.value = ''
+  selectedDomesticPlatform.value = ''
   currentPage.value = 1
   loadInventory()
 }
@@ -745,36 +756,6 @@ onMounted(loadInventory)
           <h1>{{ t('inventory.title') }}</h1>
         </div>
       </div>
-      <div class="header-right">
-        <!-- 导出：需 data:export 权限；下拉区分「当前筛选结果」与「全量」 -->
-        <el-dropdown
-          v-if="canExport"
-          trigger="click"
-          :disabled="exportLoading"
-          @command="handleExport"
-        >
-          <el-button type="success" :icon="Download" :loading="exportLoading" plain round>
-            {{ t('inventory.export') }}
-          </el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="filtered" :disabled="!hasFilter">
-                <span class="export-item">{{ t('inventory.exportFiltered') }}</span>
-                <span class="export-item-hint">
-                  {{ hasFilter ? t('inventory.exportCurrentHint').replace('{cond}', filterDesc) : t('inventory.exportNoFilter') }}
-                </span>
-              </el-dropdown-item>
-              <el-dropdown-item command="all" divided>
-                <span class="export-item">{{ t('inventory.exportAll') }}</span>
-                <span class="export-item-hint">{{ t('inventory.exportAllHint') }}</span>
-              </el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-        <el-button type="primary" :icon="Refresh" @click="loadInventory" :loading="loading" plain round>
-          {{ t('inventory.refresh') }}
-        </el-button>
-      </div>
     </div>
 
     <!-- 数据概览卡片 -->
@@ -814,32 +795,48 @@ onMounted(loadInventory)
       </el-col>
     </el-row>
 
-    <!-- 主体内容卡片 -->
-    <el-card class="main-content-card" shadow="never">
-      <!-- 筛选工具栏 -->
-      <div class="filter-toolbar">
-        <div class="toolbar-left">
-          <el-tabs v-model="activeTab" class="modern-tabs">
-            <el-tab-pane v-if="showDomesticTab" name="domestic">
-              <template #label>
-                <span class="tab-label">
-                  <el-icon><Location /></el-icon> {{ t('inventory.domestic') }}
-                </span>
+    <!-- 搜索条件卡片：独立一张卡，放在 Tab 卡片上方 -->
+    <el-card class="search-card" shadow="never">
+      <!-- 卡片头：右侧放导出 / 刷新 -->
+      <template #header>
+        <div class="search-card-header">
+          <span class="search-card-title">{{ t('inventory.searchCondition') }}</span>
+          <div class="header-actions">
+            <!-- 导出：需 data:export 权限；下拉区分「当前筛选结果」与「全量」 -->
+            <el-dropdown
+              v-if="canExport"
+              trigger="click"
+              :disabled="exportLoading"
+              @command="handleExport"
+            >
+              <el-button type="success" :icon="Download" :loading="exportLoading" plain>
+                {{ t('inventory.export') }}
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="filtered" :disabled="!hasFilter">
+                    <span class="export-item">{{ t('inventory.exportFiltered') }}</span>
+                    <span class="export-item-hint">
+                      {{ hasFilter ? t('inventory.exportCurrentHint').replace('{cond}', filterDesc) : t('inventory.exportNoFilter') }}
+                    </span>
+                  </el-dropdown-item>
+                  <el-dropdown-item command="all" divided>
+                    <span class="export-item">{{ t('inventory.exportAll') }}</span>
+                    <span class="export-item-hint">{{ t('inventory.exportAllHint') }}</span>
+                  </el-dropdown-item>
+                </el-dropdown-menu>
               </template>
-            </el-tab-pane>
-            <el-tab-pane v-if="showOverseasTab" name="overseas">
-              <template #label>
-                <span class="tab-label">
-                  <el-icon><Ship /></el-icon> {{ t('inventory.overseas') }}
-                </span>
-              </template>
-            </el-tab-pane>
-          </el-tabs>
+            </el-dropdown>
+            <el-button type="primary" :icon="Refresh" @click="loadInventory" :loading="loading" plain>
+              {{ t('inventory.refresh') }}
+            </el-button>
+          </div>
         </div>
-
-        <div class="toolbar-right">
-          <!-- 国内仓：平台筛选 + SKU 搜索 -->
-          <div v-if="activeTab === 'domestic'" class="overseas-filters">
+      </template>
+      <div class="search-bar">
+        <!-- 左侧：筛选条件 + SKU 输入（输入框不再内嵌按钮，按钮统一放右侧） -->
+        <div class="search-fields">
+          <template v-if="activeTab === 'domestic'">
             <el-select
               v-model="selectedDomesticPlatform"
               :placeholder="t('inventory.selectPlatform')"
@@ -853,26 +850,9 @@ onMounted(loadInventory)
                 :value="opt.value"
               />
             </el-select>
+          </template>
 
-            <el-input
-              v-model="searchSku"
-              :placeholder="t('inventory.searchPlaceholder')"
-              class="premium-search"
-              clearable
-              @keyup.enter="handleSearch"
-              @clear="handleSearch"
-            >
-              <template #prefix>
-                <el-icon><Search /></el-icon>
-              </template>
-              <template #append>
-                <el-button @click="handleSearch" type="primary">{{ t('inventory.searchBtn') }}</el-button>
-              </template>
-            </el-input>
-          </div>
-
-          <!-- 海外仓：条件筛选 + SKU 搜索 -->
-          <div v-else class="overseas-filters">
+          <template v-else>
             <!-- 平台选择 -->
             <el-select
               v-model="selectedPlatform"
@@ -919,23 +899,58 @@ onMounted(loadInventory)
                 :value="opt.value"
               />
             </el-select>
+          </template>
 
-            <el-input
-              v-model="searchSku"
-              :placeholder="t('inventory.searchPlaceholder')"
-              class="premium-search"
-              clearable
-              @keyup.enter="handleSearch"
-              @clear="handleSearch"
-            >
-              <template #prefix>
-                <el-icon><Search /></el-icon>
+          <el-input
+            v-model="searchSku"
+            :placeholder="t('inventory.searchPlaceholder')"
+            class="premium-search"
+            clearable
+            @keyup.enter="handleSearch"
+            @clear="handleSearch"
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
+        </div>
+
+        <!-- 右侧：搜索 / 重置 按钮（独立放在最右） -->
+        <div class="search-actions">
+          <el-button type="primary" @click="handleSearch">
+            <el-icon><Search /></el-icon>
+            <span>{{ t('inventory.searchBtn') }}</span>
+          </el-button>
+          <el-button @click="handleReset">
+            <el-icon><RefreshLeft /></el-icon>
+            <span>{{ t('inventory.resetBtn') }}</span>
+          </el-button>
+        </div>
+      </div>
+    </el-card>
+
+    <!-- 主体内容卡片（Tab + 表格） -->
+    <el-card class="main-content-card" shadow="never">
+
+      <!-- Tab 切换行 -->
+      <div class="filter-toolbar">
+        <div class="toolbar-left">
+          <el-tabs v-model="activeTab" class="modern-tabs">
+            <el-tab-pane v-if="showDomesticTab" name="domestic">
+              <template #label>
+                <span class="tab-label">
+                  <el-icon><Location /></el-icon> {{ t('inventory.domestic') }}
+                </span>
               </template>
-              <template #append>
-                <el-button @click="handleSearch" type="primary">{{ t('inventory.searchBtn') }}</el-button>
+            </el-tab-pane>
+            <el-tab-pane v-if="showOverseasTab" name="overseas">
+              <template #label>
+                <span class="tab-label">
+                  <el-icon><Ship /></el-icon> {{ t('inventory.overseas') }}
+                </span>
               </template>
-            </el-input>
-          </div>
+            </el-tab-pane>
+          </el-tabs>
         </div>
       </div>
 
@@ -1442,13 +1457,86 @@ onMounted(loadInventory)
   box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05) !important;
 }
 
-/* 筛选工具栏 */
+/* 搜索条件卡片：独立一张卡，与下方 Tab 卡片同样的圆角和阴影，间距收紧 */
+.search-card {
+  border-radius: 20px;
+  border: none;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05) !important;
+  margin-bottom: 16px;
+}
+
+/* 卡片头：左侧标题，右侧导出 / 刷新按钮 */
+.search-card :deep(.el-card__header) {
+  padding: 12px 20px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.search-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.search-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* 卡片内按钮统一小圆角（覆盖 Element Plus 默认 4px 之外的整体圆角感） */
+.header-actions :deep(.el-button),
+.search-actions :deep(.el-button) {
+  border-radius: 6px;
+}
+
+/* 卡片自带内边距（Element Plus 默认 20px），这里统一收紧一点，
+   让搜索行的视觉密度和原来贴在 Tab 卡片里时一致 */
+.search-card :deep(.el-card__body) {
+  padding: 16px 20px;
+}
+
+/* 搜索条件行 */
+.search-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* 左侧筛选区：占据剩余宽度，把按钮挤到最右边 */
+.search-fields {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+
+/* 右侧按钮区：固定在搜索卡片最右 */
+.search-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* Tab 切换行（下边线分隔表格区域） */
 .filter-toolbar {
   display: flex;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 20px;
-  padding-bottom: 16px;
+  padding-bottom: 8px;
   border-bottom: 1px solid #f1f5f9;
   flex-wrap: wrap;
   gap: 12px;
@@ -1460,21 +1548,8 @@ onMounted(loadInventory)
   gap: 24px;
 }
 
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.overseas-filters {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
 .filter-select {
-  width: 160px;
+  width: 200px;
 }
 
 .modern-tabs :deep(.el-tabs__header) {
@@ -1494,28 +1569,23 @@ onMounted(loadInventory)
 }
 
 .premium-search {
-  width: 280px;
+  width: 200px;
 }
 
 :deep(.filter-select .el-input__wrapper),
 :deep(.premium-search .el-input__wrapper) {
   height: 32px !important;
   box-sizing: border-box;
+  border-radius: var(--el-border-radius-base) !important;
+}
+
+/* 下拉框圆角与输入框一致（Element Plus 默认 4px，这里显式声明避免被局部样式覆盖） */
+:deep(.filter-select .el-select__wrapper) {
+  border-radius: var(--el-border-radius-base) !important;
 }
 
 .premium-search :deep(.el-input__wrapper) {
-  border-radius: 10px 0 0 10px;
   box-shadow: 0 0 0 1px #e2e8f0 inset !important;
-}
-
-:deep(.premium-search .el-input-group__append) {
-  height: 32px !important;
-  padding: 0 12px;
-  background-color: #3b82f6;
-  border-color: #3b82f6;
-  color: white;
-  border-radius: 0 10px 10px 0;
-  font-weight: 600;
 }
 
 /* 表格样式 */
