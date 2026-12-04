@@ -58,8 +58,8 @@ const permTree = computed<TreeNode[]>(() => [
             label: permName('tab:domestic'),
             code: 'tab:domestic',
             children: [
-              { key: 'platform:金蝶', label: permName('platform:金蝶'), code: 'platform:金蝶' },
-              { key: 'platform:澳霖', label: permName('platform:澳霖'), code: 'platform:澳霖' },
+              { key: 'platform:澳霖金蝶云', label: permName('platform:澳霖金蝶云'), code: 'platform:澳霖金蝶云' },
+              { key: 'platform:捷顺金蝶云', label: permName('platform:捷顺金蝶云'), code: 'platform:捷顺金蝶云' },
               // 导出权限：与「查看」分开，勾了才看得到并调得动国内仓导出
               { key: 'export:domestic', label: t('inventory.export'), code: 'export:domestic' },
             ],

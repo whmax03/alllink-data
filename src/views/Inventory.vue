@@ -87,9 +87,10 @@ const sortParams = computed<{ sort_by?: SortField; sort_order?: 'asc' | 'desc' }
 )
 
 // 国内仓平台选项（按 platform:xxx 权限码过滤；admin 恒全量）
+// 两家公司各一套金蝶云账，平台编码即展示名：澳霖金蝶云 / 捷顺金蝶云
 const domesticPlatformOptions = computed(() => [
-  { label: '金蝶', value: '金蝶' },
-  { label: '澳霖', value: '澳霖' },
+  { label: '澳霖金蝶云', value: '澳霖金蝶云' },
+  { label: '捷顺金蝶云', value: '捷顺金蝶云' },
 ].filter(opt => authStore.hasPerm(`platform:${opt.value}`)))
 
 // 海外仓平台选项（按 platform:xxx 权限码过滤；admin 恒全量）
@@ -168,8 +169,9 @@ const isAmazon = computed(() => selectedPlatform.value === '亚马逊')
 // 选中平台即查该平台全部库存（后端按 platform 过滤已经足够精准）
 const isEuropeSpeedy = computed(() => selectedPlatform.value === '欧洲速派捷')
 
-// 金蝶平台：独立平台，只有 platform 参数，无 warehouse_type / country
-const isKingdee = computed(() => selectedPlatform.value === '金蝶')
+// 金蝶云平台（澳霖金蝶云 / 捷顺金蝶云）：独立平台，只有 platform 参数，无 warehouse_type / country
+const KINGDEE_CLOUD_PLATFORMS = ['澳霖金蝶云', '捷顺金蝶云']
+const isKingdee = computed(() => KINGDEE_CLOUD_PLATFORMS.includes(selectedPlatform.value))
 
 // 是否需要显示仓库类型选择器（仅亚马逊）
 const showWarehouseType = computed(() => isAmazon.value)
@@ -225,7 +227,7 @@ async function loadInventory() {
 
     let res;
     if (activeTab.value === 'domestic') {
-      // 国内仓：支持平台筛选（金蝶 / 即时库存澳霖汇总）
+      // 国内仓：支持平台筛选（澳霖金蝶云 / 捷顺金蝶云）
       if (selectedDomesticPlatform.value) {
         params.platform = selectedDomesticPlatform.value
       }
@@ -322,11 +324,11 @@ function handleSizeChange(val: number) {
   loadInventory()
 }
 
-// 平台切换时：亚马逊清除 country 并使用 warehouse_type；金蝶清除两者；其他清除 warehouse_type 并重置 country
+// 平台切换时：亚马逊清除 country 并使用 warehouse_type；金蝶云平台清除两者；其他清除 warehouse_type 并重置 country
 watch(selectedPlatform, (newVal) => {
   if (newVal === '亚马逊') {
     selectedCountry.value = ''
-  } else if (newVal === '金蝶') {
+  } else if (KINGDEE_CLOUD_PLATFORMS.includes(newVal)) {
     selectedCountry.value = ''
     selectedWarehouseType.value = ''
   } else {
@@ -930,7 +932,7 @@ onMounted(loadInventory)
                 <el-icon><Search /></el-icon>
               </template>
               <template #append>
-                <el-button @click="handleSearch" type="primary">{{ t('inventory.retrieveBtn') }}</el-button>
+                <el-button @click="handleSearch" type="primary">{{ t('inventory.searchBtn') }}</el-button>
               </template>
             </el-input>
           </div>
