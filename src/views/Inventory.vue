@@ -572,11 +572,11 @@ const detailBatches = ref<any[]>([])
 const DETAIL_WAREHOUSE_TYPES = ['字米美国', '字米前置转运仓美国']
 
 /** 存放天数分档：久未动销的批次要能一眼看出（>=180 天橙、>=365 天红） */
-function ageOfDays(days: number): 'primary' | 'warning' | 'danger' {
-  if (days >= 365) return 'danger'
-  if (days >= 180) return 'warning'
-  return 'primary'
-}
+// function ageOfDays(days: number): 'primary' | 'warning' | 'danger' {
+//   if (days >= 365) return 'danger'
+//   if (days >= 180) return 'warning'
+//   return 'primary'
+// }
 
 /**
  * 详情接口返回的批次 → 表格行。
@@ -731,9 +731,9 @@ const detailBatchCount = computed(() =>
 )
 
 /** 存放最久的批次数（用于弹窗提示「存在 XX 天以上库存」） */
-const detailMaxDays = computed(() =>
-  detailRows.value.reduce((max, r) => (r.days != null && r.days > max ? r.days : max), 0)
-)
+// const detailMaxDays = computed(() =>
+//   detailRows.value.reduce((max, r) => (r.days != null && r.days > max ? r.days : max), 0)
+// )
 
 function openDetailDialog(row: any) {
   // 兜底：不在白名单的数据源不响应点击（正常渲染时不会出现入口）
