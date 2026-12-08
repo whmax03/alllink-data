@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, computed } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
 import { queryApi, inventoryApi, type InventoryExportParams } from '../api'
 import dayjs from 'dayjs'
 import { Box, Ship, Location, Refresh, RefreshLeft, Search, CopyDocument, EditPen, Download, SortDown, SortUp, Sort } from '@element-plus/icons-vue'
@@ -94,10 +94,9 @@ const domesticPlatformOptions = computed(() => [
 ].filter(opt => authStore.hasPerm(`platform:${opt.value}`)))
 
 // 海外仓平台选项（按 platform:xxx 权限码过滤；admin 恒全量）
-// 欧洲速派捷原挂在亚马逊下，现为独立平台（数据与权限独立）
+// 派速捷德国已并回亚马逊平台，仓库类型里单独列出，不再是独立平台
 const platformOptions = computed(() => [
   { label: '亚马逊', value: '亚马逊' },
-  { label: '欧洲速派捷', value: '欧洲速派捷' },
   { label: 'eBay', value: 'eBay' },
   { label: 'Shopee & Lazada', value: 'Shopee' },
   { label: 'Tiktok', value: 'Tiktok' },
@@ -152,7 +151,7 @@ const countryOptions = computed(() => {
   return selectedPlatform.value ? (countryMap[selectedPlatform.value] || []) : []
 })
 
-// 仓库类型选项（仅亚马逊平台使用；派速捷德国 已独立为「欧洲速派捷」平台，不在此列）
+// 仓库类型选项（仅亚马逊平台使用；派速捷德国 已并回亚马逊，作为一个仓库类型出现）
 const warehouseTypeOptions = [
   { label: '中邮英国', value: '中邮英国' },
   { label: '中邮德国', value: '中邮德国' },
@@ -160,14 +159,11 @@ const warehouseTypeOptions = [
   { label: '字米美国', value: '字米美国' },
   // { label: 'FBA德国', value: 'FBA德国' },
   { label: '字米前置转运仓美国', value: '字米前置转运仓美国' },
+  { label: '派速捷德国', value: '派速捷德国' },
 ]
 
 // 亚马逊平台：使用 warehouse_type 搜索
 const isAmazon = computed(() => selectedPlatform.value === '亚马逊')
-
-// 欧洲速派捷：独立平台，目录下只有「派速捷德国」一个仓，没有必要再让用户选仓库类型，
-// 选中平台即查该平台全部库存（后端按 platform 过滤已经足够精准）
-const isEuropeSpeedy = computed(() => selectedPlatform.value === '欧洲速派捷')
 
 // 金蝶云平台（澳霖金蝶云 / 捷顺金蝶云）：独立平台，只有 platform 参数，无 warehouse_type / country
 const KINGDEE_CLOUD_PLATFORMS = ['澳霖金蝶云', '捷顺金蝶云']
@@ -177,7 +173,7 @@ const isKingdee = computed(() => KINGDEE_CLOUD_PLATFORMS.includes(selectedPlatfo
 const showWarehouseType = computed(() => isAmazon.value)
 
 // 是否需要显示国家选择器（非仓库类型筛选平台、非金蝶，且已选平台）
-const showCountry = computed(() => !showWarehouseType.value && !isKingdee.value && !!selectedPlatform.value && !isEuropeSpeedy.value)
+const showCountry = computed(() => !showWarehouseType.value && !isKingdee.value && !!selectedPlatform.value)
 
 // eBay 专属列（库龄 / 库龄段内最大库龄）：仅海外仓 + 选中 eBay 平台时展示。
 // 数据直接取自行上被平铺的 raw_data（旧版表头没有这两列，显示 '-'）
@@ -186,7 +182,12 @@ const showEbayAge = computed(() => activeTab.value === 'overseas' && selectedPla
 // 中邮英国 / 中邮德国 专属：库龄列（亚马逊平台下展示；其他仓库行该列为 '-'）。
 // 中邮英国的 raw_data 是「反复上架快照」合并行，库龄分段（如 31-60）比首行天数更有代表性，
 // 所以优先显示 库龄分段，回退 库龄；中邮德国源表没有库龄字段，只能显示 '-'。
-const showPostAge = computed(() => activeTab.value === 'overseas' && selectedPlatform.value === '亚马逊')
+// 派速捷德国 的库龄走下面的 showSpeedyAge（列名与取值口径不同），两者互斥。
+const showPostAge = computed(() =>
+  activeTab.value === 'overseas'
+  && selectedPlatform.value === '亚马逊'
+  && selectedWarehouseType.value !== '派速捷德国'
+)
 
 /** 中邮仓的库龄展示：库龄分段优先，回退库龄天数；都没有则 '-' */
 function formatAge(row: any): string {
@@ -195,11 +196,17 @@ function formatAge(row: any): string {
   return String(row?.库龄 || bucket  || '') || '-'
 }
 
-// 欧洲速派捷专属：库龄列。raw_data 由读取器写入 库龄 / 库龄列表 / 最大库龄，
+// 派速捷德国专属：库龄列。raw_data 由读取器写入 库龄 / 库龄列表 / 最大库龄，
 // 合并批次后取各批「最大库龄」（单批次时与 库龄 相同），单位是天。
-const showSpeedyAge = computed(() => activeTab.value === 'overseas' && selectedPlatform.value === '欧洲速派捷')
+// 该仓已并回亚马逊平台，所以按「亚马逊 + 仓库类型=派速捷德国」区分；
+// 未选仓库类型时无法确定口径，先不展示（避免和中邮仓的库龄列混淆）。
+const showSpeedyAge = computed(() =>
+  activeTab.value === 'overseas'
+  && selectedPlatform.value === '亚马逊'
+  && selectedWarehouseType.value === '派速捷德国'
+)
 
-/** 欧洲速派捷库龄：最大库龄优先（多批次取最旧），回退库龄；没有则 '-' */
+/** 派速捷德国库龄：最大库龄优先（多批次取最旧），回退库龄；没有则 '-' */
 function speedyAgeOf(row: any): string {
   const src = row?.raw_data || row || {}
   return String(src.库龄 ?? src.最大库龄 ?? '') || '-'
@@ -286,6 +293,276 @@ function handleReset() {
   loadInventory()
 }
 
+// ---------- 表头列拖拽排序 ----------
+// 设计要点：
+// 1. 列顺序按「国内仓 / 海外仓」分别持久化：两个 Tab 的列集合不同，共用一份顺序会互相污染；
+// 2. 用 column-key 作为列标识而不是下标：部分列受 v-if 控制（跟踪号/单位/责任人/各平台库龄），
+//    下标会随权限、平台、Tab 变化而错位，key 才是稳定的；
+// 3. NO. 列固定第一，不可拖动、也不接受其他列放到它前面；
+// 4. 本地只存 key 数组，加载时按「已存顺序 + 表头默认顺序」补齐，
+//    这样以后新增列，老用户的本地顺序依然可用，新列落到它默认的位置。
+const COLUMN_ORDER_STORAGE_PREFIX = 'ALLINK_INVENTORY_COLUMN_ORDER_'
+// 序号列：永远第一，不可拖动
+const PINNED_FIRST_COLUMN_KEY = 'no'
+
+function columnOrderStorageKey(tab: string) {
+  return `${COLUMN_ORDER_STORAGE_PREFIX}${tab}`
+}
+
+function loadSavedColumnOrder(tab: string): string[] {
+  try {
+    const raw = localStorage.getItem(columnOrderStorageKey(tab))
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((k): k is string => typeof k === 'string') : []
+  } catch {
+    // 本地数据损坏时静默回退到默认顺序，不影响页面使用
+    return []
+  }
+}
+
+function saveColumnOrder(tab: string, order: string[]) {
+  try {
+    localStorage.setItem(columnOrderStorageKey(tab), JSON.stringify(order))
+  } catch {
+    /* localStorage 不可用（隐私模式/配额满）时仅当前会话生效 */
+  }
+}
+
+// 列顺序由模板里 el-table-column 的渲染顺序决定（Element Plus 内部按列的 DOM 位置排序），
+// 因此这里维护一个 orderedColumnKeys 响应式数组，模板用 v-for 按它渲染列；
+// 不直接操作表格内部 store，避免依赖库的私有实现。
+// 列 key 与模板上每个 el-table-column 的 key 一一对应。
+const ALL_COLUMN_KEYS = [
+  'sku', 'trackingNo', 'warehouse', 'platform',
+  'productName', 'barcode', 'available', 'ebayAge', 'ebayAgeMax',
+  'postAge', 'speedyAge', 'unit', 'owner', 'remark', 'importedAt', 'inboundAt',
+] as const
+
+// 当前 Tab 下实际可显示的列（受平台/权限控制），按默认顺序
+const visibleColumnKeys = computed<string[]>(() => {
+  const keys: string[] = []
+  for (const key of ALL_COLUMN_KEYS) {
+    if (key === 'trackingNo' && activeTab.value !== 'domestic') continue
+    if (key === 'unit' && activeTab.value !== 'domestic') continue
+    if (key === 'owner' && activeTab.value !== 'overseas') continue
+    if (key === 'ebayAge' && !showEbayAge.value) continue
+    if (key === 'ebayAgeMax' && !showEbayAge.value) continue
+    if (key === 'postAge' && !showPostAge.value) continue
+    if (key === 'speedyAge' && !showSpeedyAge.value) continue
+    keys.push(key)
+  }
+  return keys
+})
+
+// 实际渲染顺序：本地保存的顺序为主，未保存过的列按默认位置归位
+const orderedColumnKeys = ref<string[]>([])
+
+const tableRef = ref<any>(null)
+
+function resolveColumnOrder() {
+  const cols = visibleColumnKeys.value
+  const available = new Set(cols)
+  const saved = loadSavedColumnOrder(activeTab.value).filter(k => available.has(k))
+
+  if (!saved.length) {
+    orderedColumnKeys.value = cols.slice()
+    return
+  }
+
+  // 未保存过的新列（后续版本新增）按默认顺序归位，不甩到末尾，
+  // 这样升级后新增列落在用户预期的位置，不必重新拖一遍。
+  // 规则：插到「默认顺序中排在它前面、且在已保存序列里位置最后」的那列之后；
+  // 前面没有已保存列就放最前。多列按默认顺序处理，彼此相对顺序不变。
+  const isSaved = new Set(saved)
+  const next = saved.slice()
+  cols.forEach((key, idx) => {
+    if (isSaved.has(key)) return
+    let insertAt = 0
+    for (let i = 0; i < idx; i++) {
+      const pos = next.indexOf(cols[i])
+      if (pos >= 0 && pos + 1 > insertAt) insertAt = pos + 1
+    }
+    next.splice(insertAt, 0, key)
+  })
+  orderedColumnKeys.value = next
+}
+
+watch(
+  [visibleColumnKeys, activeTab],
+  () => resolveColumnOrder(),
+  { immediate: true },
+)
+
+function persistColumnOrder() {
+  // NO. 列固定不参与排序，不写入本地
+  saveColumnOrder(activeTab.value, orderedColumnKeys.value.slice())
+}
+
+// 拖动后立即持久化并让表头重新挂载可拖动标记
+function commitColumnOrder(next: string[]) {
+  orderedColumnKeys.value = next
+  persistColumnOrder()
+  nextTick(() => syncHeaderDraggableWhenReady())
+}
+
+// ---------- 原生 HTML5 拖拽（不引入第三方库） ----------
+const dragFromKey = ref('')
+const dragOverKey = ref('')
+
+function onHeaderDragStart(key: string, e: DragEvent) {
+  dragFromKey.value = key
+  dragOverKey.value = ''
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    // Firefox 必须 setData 才会真正进入拖动状态
+    e.dataTransfer.setData('text/plain', key)
+  }
+}
+
+function onHeaderDragOver(key: string, e: DragEvent) {
+  // NO. 列不接受放置
+  if (!dragFromKey.value || key === PINNED_FIRST_COLUMN_KEY) return
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  dragOverKey.value = key
+}
+
+function onHeaderDrop(key: string, e: DragEvent) {
+  e.preventDefault()
+  const fromKey = dragFromKey.value
+  onHeaderDragEnd()
+  if (!fromKey || fromKey === key || key === PINNED_FIRST_COLUMN_KEY) return
+
+  const cols = orderedColumnKeys.value
+  const fromIndex = cols.indexOf(fromKey)
+  const toIndex = cols.indexOf(key)
+  if (fromIndex < 0 || toIndex < 0) return
+
+  const next = cols.slice()
+  const [moved] = next.splice(fromIndex, 1)
+  next.splice(toIndex, 0, moved)
+  commitColumnOrder(next)
+}
+
+function onHeaderDragEnd() {
+  dragFromKey.value = ''
+  dragOverKey.value = ''
+}
+
+// 表头单元格 class 由 col-key-<key> 标记；拖拽事件在容器上做事件委托，
+// 不依赖 Element Plus 内部 DOM 结构
+function headerCellClass({ column }: any) {
+  const key = column?.columnKey || ''
+  const classes = ['premium-table-header']
+  if (key) classes.push(`col-key-${key}`)
+  classes.push(key === PINNED_FIRST_COLUMN_KEY ? 'col-pinned' : 'col-draggable')
+  // 拖动经过的列高亮，提示松手后的落点
+  if (dragOverKey.value && key === dragOverKey.value) classes.push('col-drop-target')
+  return classes.join(' ')
+}
+
+// 表头容器上的事件委托：从命中的单元格反查列 key
+function headerKeyFromEvent(e: Event): string {
+  const cell = (e.target as HTMLElement | null)?.closest?.('[class*="col-key-"]') as HTMLElement | null
+  if (!cell) return ''
+  const matched = Array.from(cell.classList).find(c => c.startsWith('col-key-'))
+  return matched ? matched.slice('col-key-'.length) : ''
+}
+
+function onHeaderAreaDragStart(e: DragEvent) {
+  const key = headerKeyFromEvent(e)
+  if (!key || key === PINNED_FIRST_COLUMN_KEY) {
+    e.preventDefault()
+    return
+  }
+  onHeaderDragStart(key, e)
+}
+
+function onHeaderAreaDragOver(e: DragEvent) {
+  const key = headerKeyFromEvent(e)
+  if (!key || key === PINNED_FIRST_COLUMN_KEY) return
+  onHeaderDragOver(key, e)
+}
+
+function onHeaderAreaDrop(e: DragEvent) {
+  const key = headerKeyFromEvent(e)
+  if (!key) return
+  onHeaderDrop(key, e)
+}
+
+// 原生 dragstart 只会在 draggable=true 的元素上触发，渲染后给可拖列补上这个属性。
+// 返回是否同步成功：表头 DOM 还没渲染出来时返回 false，交给调用方重试。
+function syncHeaderDraggable(): boolean {
+  const target = headerWrapper()
+  if (!target) return false
+  const cells = target.querySelectorAll<HTMLElement>('.col-draggable')
+  if (!cells.length) return false
+  cells.forEach(cell => {
+    cell.draggable = true
+  })
+  target.querySelectorAll<HTMLElement>('.col-pinned').forEach(cell => {
+    cell.draggable = false
+  })
+  return true
+}
+
+// 首屏时表头 DOM 往往晚于 mount 一个以上的渲染周期才出现
+// （el-table 内部还要等布局计算完），单纯 nextTick 一次可能落空，
+// 落空后又没有后续触发点，就会出现「首次进入拖不动、切一次 Tab 才行」。
+// 这里做有限次重试直到表头就绪：用 setTimeout 而非 rAF，避免后台标签页被节流。
+function syncHeaderDraggableWhenReady(retries = 20) {
+  if (syncHeaderDraggable()) return
+  if (retries <= 0) return
+  setTimeout(() => syncHeaderDraggableWhenReady(retries - 1), 16)
+}
+
+// 表头 DOM 会被 el-table 反复重建（切 Tab、切平台、列增减、布局重算），
+// 而 draggable 是直接写在元素上的属性，元素一换就丢了。
+// 用 MutationObserver 只盯表头容器（不盯整个表格，避免数据行渲染/滚动带来的无谓回调），
+// 表头一重建就补一次，比逐个猜触发点可靠。
+let headerObserver: MutationObserver | null = null
+let syncScheduled = false
+
+function scheduleSyncHeaderDraggable() {
+  // 合并同一轮内的多次 DOM 变动
+  if (syncScheduled) return
+  syncScheduled = true
+  nextTick(() => {
+    syncScheduled = false
+    syncHeaderDraggable()
+  })
+}
+
+function headerWrapper(): HTMLElement | undefined {
+  const root = tableRef.value?.$el as HTMLElement | undefined
+  return root?.querySelector<HTMLElement>('.el-table__header-wrapper') ?? undefined
+}
+
+function startHeaderObserver() {
+  const target = headerWrapper()
+  if (!target || headerObserver) return
+  headerObserver = new MutationObserver(() => scheduleSyncHeaderDraggable())
+  headerObserver.observe(target, { childList: true, subtree: true })
+}
+
+// 表头重建的时机有两类：
+// 1. 列顺序变化（拖动后）；
+// 2. 列集合变化（切 Tab、切平台，某列出现或消失）——此时顺序数组内容可能恰好没变，
+//    但 el-table 会重建表头 DOM，draggable 属性随之丢失，所以必须也监听列集合。
+// immediate 触发时组件尚未挂载，tableRef 为 null，交给 WhenReady 的重试逻辑兜住。
+watch(
+  orderedColumnKeys,
+  () => nextTick(() => syncHeaderDraggableWhenReady()),
+  { immediate: true },
+)
+watch(
+  visibleColumnKeys,
+  () => nextTick(() => syncHeaderDraggableWhenReady()),
+  { immediate: true },
+)
+
+
 // ---------- 备注列：点击编辑图标弹出弹窗编辑 ----------
 const remarkDialogVisible = ref(false)
 const remarkSaving = ref(false)
@@ -363,6 +640,7 @@ watch(selectedWarehouseType, () => {
 watch(activeTab, () => {
   currentPage.value = 1
   loadInventory()
+  // 两个 Tab 的列集合不同，列顺序由 orderedColumnKeys 的 watch 自动按各自配置重算
 })
 
 // 国内仓平台切换时重新加载
@@ -743,7 +1021,18 @@ function openDetailDialog(row: any) {
   loadDetail(row)
 }
 
-onMounted(loadInventory)
+onMounted(() => {
+  loadInventory()
+  // 首屏挂载后再兜一次：watch 的 immediate 在挂载前就触发了，表头 DOM 尚未存在
+  nextTick(() => syncHeaderDraggableWhenReady())
+  // 持续监听表头重建，保证任何一次重渲染后 draggable 都能补上
+  nextTick(() => startHeaderObserver())
+})
+
+onBeforeUnmount(() => {
+  headerObserver?.disconnect()
+  headerObserver = null
+})
 </script>
 
 <template>
@@ -955,23 +1244,33 @@ onMounted(loadInventory)
       </div>
 
       <!-- 表格区域 -->
-      <div class="table-wrapper-premium">
+      <div
+        class="table-wrapper-premium"
+        @dragstart="onHeaderAreaDragStart"
+        @dragover="onHeaderAreaDragOver"
+        @drop="onHeaderAreaDrop"
+        @dragend="onHeaderDragEnd"
+      >
         
         <!-- 海外仓表格 -->
         <el-table
+          ref="tableRef"
           :data="inventory"
           v-loading="loading"
           style="width: 100%"
           height="calc(100vh - 460px)"
           row-class-name="premium-table-row"
-          header-cell-class-name="premium-table-header"
+          :header-cell-class-name="headerCellClass"
         >
-          <el-table-column label="NO." min-width="70" align="center">
+          <!-- NO. 序号列：固定第一，不可拖动，不参与排序 -->
+          <el-table-column label="NO." min-width="70" align="center" column-key="no">
             <template #default="{ $index }">
               <span class="index-badge">{{ (currentPage - 1) * pageSize + $index + 1 }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="original_sku" :label="t('inventory.skuCode')" min-width="150">
+          <!-- 数据列：按 orderedColumnKeys 渲染，顺序即用户拖动后保存的顺序 -->
+          <template v-for="colKey in orderedColumnKeys" :key="colKey">
+          <el-table-column v-if="colKey === 'sku'" prop="original_sku" :label="t('inventory.skuCode')" min-width="150" column-key="sku">
             <template #default="{ row }">
               <div class="sku-cell" :title="row.original_sku || row.sku">
                 <code class="code-text">{{ row.original_sku || row.sku }}</code>
@@ -981,35 +1280,35 @@ onMounted(loadInventory)
               </div>
             </template>
           </el-table-column>
-          <el-table-column v-if="activeTab === 'domestic'"  prop="original_sku1" :label="t('inventory.trackingNo')" min-width="150">
+          <el-table-column v-else-if="colKey === 'trackingNo'" prop="original_sku1" :label="t('inventory.trackingNo')" min-width="150" column-key="trackingNo">
             <template #default="{ row }">
               <div >{{ row.计划跟踪号 || '-' }}</div>
             </template>
           </el-table-column>
-          <el-table-column prop="warehouse_name" :label="t('inventory.warehouseType')" min-width="150">
+          <el-table-column v-else-if="colKey === 'warehouse'" prop="warehouse_name" :label="t('inventory.warehouseType')" min-width="150" column-key="warehouse">
             <template #default="{ row }">
               <!-- 空仓库：Shopee 印尼源表没有仓库列，SKU 在库里匹配不上时后端把仓库置空 -->
               <span v-if="row.is_warehouse_empty || !row.warehouse?.code" class="warehouse-empty">-</span>
               <span v-else class="warehouse-text"><el-icon><Ship /></el-icon> {{ row.warehouse.code }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="warehouse_type" :label="t('inventory.platform')" min-width="120" align="center">
+          <el-table-column v-else-if="colKey === 'platform'" prop="warehouse_type" :label="t('inventory.platform')" min-width="120" align="center" column-key="platform">
             <template #default="{ row }">
               <el-tag v-if="row.warehouse?.platform" size="small" effect="plain">{{ row.warehouse.platform }}</el-tag>
               <span v-else>-</span>
             </template>
           </el-table-column>
-          <el-table-column prop="unified_sku" :label="t('inventory.productName')" min-width="150" show-overflow-tooltip >
+          <el-table-column v-else-if="colKey === 'productName'" prop="unified_sku" :label="t('inventory.productName')" min-width="150" show-overflow-tooltip column-key="productName">
             <template #default="{ row }">
               {{ row.unified_sku || row.产品标题 || row.name_cn || '-' }}
             </template>
           </el-table-column>
-           <el-table-column prop="unified_sku" :label="t('inventory.barcode')" min-width="150" show-overflow-tooltip >
+          <el-table-column v-else-if="colKey === 'barcode'" prop="unified_sku" :label="t('inventory.barcode')" min-width="150" show-overflow-tooltip column-key="barcode">
             <template #default="{ row }">
               {{ row.产品条码 || row.条码 || row.spec || '-' }}
             </template>
           </el-table-column>
-          <el-table-column :label="t('inventory.available')" min-width="100" align="right">
+          <el-table-column v-else-if="colKey === 'available'" :label="t('inventory.available')" min-width="100" align="right" column-key="available">
             <!-- 列头排序开关：点击循环 默认 → 从大到小 → 从小到大（服务端排序，整表生效） -->
             <template #header>
               <div class="sort-header">
@@ -1036,52 +1335,42 @@ onMounted(loadInventory)
             </template>
           </el-table-column>
           <!-- eBay 专属：库龄 / 库龄段内最大库龄（数据源 raw_data，旧版表头没有这两列则显示 '-'） -->
-          <el-table-column v-if="showEbayAge" prop="库龄" :label="t('inventory.ebayAgeBucket')" min-width="130" align="center">
+          <el-table-column v-else-if="colKey === 'ebayAge'" prop="库龄" :label="t('inventory.ebayAgeBucket')" min-width="130" align="center" column-key="ebayAge">
             <template #default="{ row }">
               <span>{{ row.库龄 || '-' }}</span>
             </template>
           </el-table-column>
-          <el-table-column v-if="showEbayAge" prop="库龄段内最大库龄" :label="t('inventory.ebayAgeMax')" min-width="150" align="center">
+          <el-table-column v-else-if="colKey === 'ebayAgeMax'" prop="库龄段内最大库龄" :label="t('inventory.ebayAgeMax')" min-width="150" align="center" column-key="ebayAgeMax">
             <template #default="{ row }">
               <span>{{ row.库龄段内最大库龄 || '-' }}</span>
             </template>
           </el-table-column>
           <!-- 亚马逊中邮英国/中邮德国：库龄（raw_data.库龄分段 优先，回退 库龄 天数；中邮德国源表无该列，显示 '-'） -->
-          <el-table-column v-if="showPostAge" prop="库龄" :label="t('inventory.ebayAgeBucket')" min-width="130" align="center">
+          <el-table-column v-else-if="colKey === 'postAge'" prop="库龄" :label="t('inventory.ebayAgeBucket')" min-width="130" align="center" column-key="postAge">
             <template #default="{ row }">
               <span>{{ formatAge(row) }}</span>
             </template>
           </el-table-column>
           <!-- 欧洲速派捷：库龄（raw_data.最大库龄，天；单批次时等于库龄） -->
-          <el-table-column v-if="showSpeedyAge" prop="库龄" :label="t('inventory.ageDays')" min-width="110" align="center">
+          <el-table-column v-else-if="colKey === 'speedyAge'" prop="库龄" :label="t('inventory.ageDays')" min-width="110" align="center" column-key="speedyAge">
             <template #default="{ row }">
               <span>{{ speedyAgeOf(row) }}</span>
             </template>
           </el-table-column>
-          <!-- <el-table-column prop="in_transit_qty" label="在途库存" min-width="100" align="right">
-            <template #default="{ row }">
-              <span style="color: #94a3b8">{{ row.in_transit_qty || 0 }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="reserved_qty" label="预留库存" min-width="100" align="right">
-            <template #default="{ row }">
-              <span style="color: #f59e0b">{{ row.reserved_qty || 0 }}</span>
-            </template>
-          </el-table-column> -->
           <!-- 单位：仅国内仓展示；海外仓各平台源表没有稳定的单位字段，不再展示 -->
-          <el-table-column v-if="activeTab === 'domestic'" prop="stock_unit" :label="t('inventory.unit')" min-width="120" align="center">
+          <el-table-column v-else-if="colKey === 'unit'" prop="stock_unit" :label="t('inventory.unit')" min-width="120" align="center" column-key="unit">
              <template #default="{ row }">
                <span >{{ row.stock_unit || row.产品单位 || row.库存主单位 || '-' }}</span>
              </template>
           </el-table-column>
           <!-- 海外仓专属：责任人（来自责任人对应关系 Excel，经 sku_owner_map 回填，多人用+连接） -->
-          <el-table-column v-if="activeTab === 'overseas'" prop="owner" :label="t('inventory.owner')" min-width="140" show-overflow-tooltip>
+          <el-table-column v-else-if="colKey === 'owner'" prop="owner" :label="t('inventory.owner')" min-width="140" show-overflow-tooltip column-key="owner">
             <template #default="{ row }">
               {{ row.owner || '-' }}
             </template>
           </el-table-column>
           <!-- 备注：点击编辑图标弹出弹窗编辑；重新导入时按 仓库+SKU 相同自动保留 -->
-          <el-table-column prop="remark" :label="t('inventory.remark')" min-width="200">
+          <el-table-column v-else-if="colKey === 'remark'" prop="remark" :label="t('inventory.remark')" min-width="200" column-key="remark">
             <template #default="{ row }">
               <div class="remark-cell">
                 <!-- 备注文本悬浮显示完整内容（限宽换行，防超长备注撑满整屏） -->
@@ -1101,13 +1390,13 @@ onMounted(loadInventory)
               </div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('inventory.importedAt')" min-width="170">
+          <el-table-column v-else-if="colKey === 'importedAt'" :label="t('inventory.importedAt')" min-width="170" column-key="importedAt">
             <template #default="{ row }">
               <span class="time-text">{{ row.imported_at ? dayjs(row.imported_at).format('YYYY-MM-DD HH:mm:ss') : '-' }}</span>
             </template>
           </el-table-column>
           <!-- 入库时间：后端字段尚未提供，先占位显示 '-'；字段就绪后把 inbound_at 换成本字段即可 -->
-          <el-table-column prop="inbound_at" :label="t('inventory.inboundAt')" min-width="170">
+          <el-table-column v-else-if="colKey === 'inboundAt'" prop="inbound_at" :label="t('inventory.inboundAt')" min-width="170" column-key="inboundAt">
             <!-- 列头排序开关：点击循环 默认 → 从晚到早 → 从早到晚（服务端排序，整表生效） -->
             <template #header>
               <div class="sort-header sort-header-left">
@@ -1133,6 +1422,7 @@ onMounted(loadInventory)
               </span>
             </template>
           </el-table-column>
+          </template>
         </el-table>
       </div>
 
@@ -1601,6 +1891,36 @@ onMounted(loadInventory)
   font-size: 12px;
   letter-spacing: 0.05em;
   padding: 12px 0 !important;
+}
+
+/* ---------- 表头拖拽排序 ---------- */
+/* 可拖动列：抓手光标 + 悬浮反馈，暗示「这里可以拖」 */
+:deep(.premium-table-header.col-draggable) {
+  cursor: grab;
+  transition: background-color 0.15s, box-shadow 0.15s;
+  user-select: none;
+}
+
+:deep(.premium-table-header.col-draggable:hover) {
+  background-color: #eef2f7 !important;
+  box-shadow: inset 0 -2px 0 #cbd5e1;
+}
+
+/* 拖动中的列自身淡化，让用户看清「正在搬哪一列」 */
+:deep(.premium-table-header.col-draggable:active) {
+  cursor: grabbing;
+}
+
+/* 放置目标：左侧竖线高亮，表示松手后会插到这个位置 */
+:deep(.premium-table-header.col-drop-target) {
+  background-color: #eff6ff !important;
+  box-shadow: inset 3px 0 0 #3b82f6;
+}
+
+/* NO. 序号列：固定不可拖动 */
+:deep(.premium-table-header.col-pinned) {
+  cursor: default;
+  user-select: none;
 }
 
 :deep(.premium-table-row) {

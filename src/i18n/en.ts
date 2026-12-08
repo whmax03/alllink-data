@@ -288,7 +288,6 @@ export default {
   'perms.node.platform:澳霖金蝶云': 'Aolin Kingdee Cloud',
   'perms.node.platform:捷顺金蝶云': 'Jieshun Kingdee Cloud',
   'perms.node.platform:亚马逊': 'Amazon',
-  'perms.node.platform:欧洲速派捷': 'Europe Speedy',
   'perms.node.platform:eBay': 'eBay',
   'perms.node.platform:Shopee': 'Shopee',
   'perms.node.platform:Tiktok': 'Tiktok',

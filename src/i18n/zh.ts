@@ -287,7 +287,6 @@ export default {
   'perms.node.platform:澳霖金蝶云': '澳霖金蝶云平台',
   'perms.node.platform:捷顺金蝶云': '捷顺金蝶云平台',
   'perms.node.platform:亚马逊': '亚马逊平台',
-  'perms.node.platform:欧洲速派捷': '欧洲速派捷平台',
   'perms.node.platform:eBay': 'eBay平台',
   'perms.node.platform:Shopee': 'Shopee平台',
   'perms.node.platform:Tiktok': 'Tiktok平台',
