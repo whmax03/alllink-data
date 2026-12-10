@@ -69,10 +69,52 @@ const permTree = computed<TreeNode[]>(() => [
             label: permName('tab:overseas'),
             code: 'tab:overseas',
             children: [
-              { key: 'platform:亚马逊', label: permName('platform:亚马逊'), code: 'platform:亚马逊' },
-              { key: 'platform:eBay', label: permName('platform:eBay'), code: 'platform:eBay' },
-              { key: 'platform:Shopee', label: permName('platform:Shopee'), code: 'platform:Shopee' },
-              { key: 'platform:Tiktok', label: permName('platform:Tiktok'), code: 'platform:Tiktok' },
+              // 各平台为容器节点（勾平台 = 授权整平台）；子权限 = 平台下具体数据中心/国家
+              // 子权限编码 platform:<平台>:<子>，与后端 permissions_catalog 一致，
+              // 数据隔离按「平台级 OR 子权限解析出的仓库 id」两级生效（get_visible_scope）
+              {
+                key: 'platform:亚马逊',
+                label: permName('platform:亚马逊'),
+                code: 'platform:亚马逊',
+                children: [
+                  { key: 'platform:亚马逊:中邮英国', label: permName('platform:亚马逊:中邮英国'), code: 'platform:亚马逊:中邮英国' },
+                  { key: 'platform:亚马逊:中邮德国', label: permName('platform:亚马逊:中邮德国'), code: 'platform:亚马逊:中邮德国' },
+                  { key: 'platform:亚马逊:VC海外仓德国站', label: permName('platform:亚马逊:VC海外仓德国站'), code: 'platform:亚马逊:VC海外仓德国站' },
+                  { key: 'platform:亚马逊:字米美国', label: permName('platform:亚马逊:字米美国'), code: 'platform:亚马逊:字米美国' },
+                  { key: 'platform:亚马逊:字米前置转运仓美国', label: permName('platform:亚马逊:字米前置转运仓美国'), code: 'platform:亚马逊:字米前置转运仓美国' },
+                  { key: 'platform:亚马逊:速派捷德国', label: permName('platform:亚马逊:速派捷德国'), code: 'platform:亚马逊:速派捷德国' },
+                ],
+              },
+              {
+                key: 'platform:eBay',
+                label: permName('platform:eBay'),
+                code: 'platform:eBay',
+                children: [
+                  { key: 'platform:eBay:澳大利亚-AU', label: permName('platform:eBay:澳大利亚-AU'), code: 'platform:eBay:澳大利亚-AU' },
+                  { key: 'platform:eBay:英国-UK', label: permName('platform:eBay:英国-UK'), code: 'platform:eBay:英国-UK' },
+                ],
+              },
+              {
+                key: 'platform:Shopee',
+                label: permName('platform:Shopee'),
+                code: 'platform:Shopee',
+                children: [
+                  { key: 'platform:Shopee:菲律宾', label: permName('platform:Shopee:菲律宾'), code: 'platform:Shopee:菲律宾' },
+                  { key: 'platform:Shopee:马来西亚', label: permName('platform:Shopee:马来西亚'), code: 'platform:Shopee:马来西亚' },
+                  { key: 'platform:Shopee:泰国', label: permName('platform:Shopee:泰国'), code: 'platform:Shopee:泰国' },
+                  { key: 'platform:Shopee:印尼', label: permName('platform:Shopee:印尼'), code: 'platform:Shopee:印尼' },
+                ],
+              },
+              {
+                key: 'platform:Tiktok',
+                label: permName('platform:Tiktok'),
+                code: 'platform:Tiktok',
+                children: [
+                  { key: 'platform:Tiktok:马来西亚', label: permName('platform:Tiktok:马来西亚'), code: 'platform:Tiktok:马来西亚' },
+                  { key: 'platform:Tiktok:泰国', label: permName('platform:Tiktok:泰国'), code: 'platform:Tiktok:泰国' },
+                  { key: 'platform:Tiktok:印尼', label: permName('platform:Tiktok:印尼'), code: 'platform:Tiktok:印尼' },
+                ],
+              },
               // 导出权限：与「查看」分开，勾了才看得到并调得动海外仓导出
               { key: 'export:overseas', label: t('inventory.export'), code: 'export:overseas' },
             ],
@@ -173,15 +215,53 @@ const isReadonlyAdmin = computed(() => selectedRole.value?.code === 'admin')
 const roleInitialCodes = ref<string[]>([])
 
 /**
- * 初始权限码（树上部分）补齐祖先后的口径。
- * 历史数据里可能存在「只有平台权限、没有 tab/page 权限」的脏数据，
+ * 初始权限码（树上部分）的比对口径。
  * dirty 比对必须与保存/回显同一口径，否则一进页面就误判「有未保存修改」。
+ * 与 applyRoleSelection 回显规则一致：
+ *   - 叶子码 / 级联父码 / tab、page 壳码原样保留
+ *   - 两段平台码且角色无该平台任何子码（历史「整平台」授权形态）→ 展开为全部子码
+ *   - tab:/page: 容器壳不展开（勾选态由子节点自然汇总），否则半选壳码也会被展开成全量子权限
+ * 最后做祖先链补全（勾子即勾父），与 getCurrentCheckedCodes 的祖先补全对齐。
  */
 const initialTreeCodes = computed<string[]>(() => {
   const onTree = roleInitialCodes.value.filter(code => treeKnownCodes.value.includes(code))
-  const withAncestors = onTree.flatMap(code => ancestorCodesOf.value[code] || [code])
+  const expanded = new Set<string>()
+  for (const code of onTree) {
+    expanded.add(code)
+    if (code.startsWith('platform:') && !treeLeafCodes.value.includes(code)
+        && !isCascadeParentCode(code, roleInitialCodes.value)) {
+      const node = findTreeNode(permTree.value, code)
+      if (node?.children) collectLeafCodes(node.children, expanded)
+    }
+  }
+  const withAncestors = [...expanded].flatMap(code => ancestorCodesOf.value[code] || [code])
   return [...new Set(withAncestors)]
 })
+
+/** 在权限树里按 code 找节点 */
+function findTreeNode(nodes: TreeNode[], code: string): TreeNode | null {
+  for (const n of nodes) {
+    if (n.code === code) return n
+    if (n.children) {
+      const hit = findTreeNode(n.children, code)
+      if (hit) return hit
+    }
+  }
+  return null
+}
+
+/** 两段平台码是否只是级联父码（角色同时持有该平台的三段子码时，父码不代表整平台授权） */
+function isCascadeParentCode(code: string, codes: string[]): boolean {
+  return codes.some(c => c.startsWith(`${code}:`))
+}
+
+/** 收集节点树下的全部叶子权限码（含嵌套子树） */
+function collectLeafCodes(nodes: TreeNode[], into: Set<string>) {
+  for (const c of nodes) {
+    if (c.children) collectLeafCodes(c.children, into)
+    else if (c.code) into.add(c.code)
+  }
+}
 
 // 是否有未保存修改（比对树上勾选权限码集合 vs 初始树上权限码集合，同一继承口径）
 const dirty = computed(() => {
@@ -193,7 +273,10 @@ const dirty = computed(() => {
 /**
  * 从 el-tree 取当前勾选的权限码：
  * - 全选节点：含非叶子（勾「国内仓Tab」时 tab:domestic + 平台码一并收上）
- * - 半选节点也计入（部分勾选平台时保留 tab 权限）
+ * - 半选节点分两类处理（el-tree 勾任一子节点时父级就是半选）：
+ *   · tab:* / page:* 容器的半选 → 计入（部分勾选平台时保留 tab 权限，父级页面能进）
+ *   · 平台节点（platform:*）的半选 → **不计入**：半选只说明「勾了部分子权限」，
+ *     不代表整平台授权；若计入，后端按平台级放行全平台数据，子权限形同虚设
  * - 勾选任一子节点时，自动补齐其全部祖先权限码（如勾 platform:亚马逊 → 带上
  *   tab:overseas 与 page:inventory），避免「只有子权限、父级页面/Tab 进不去」
  * - 组容器（group:*）无 code 自然被过滤
@@ -201,7 +284,9 @@ const dirty = computed(() => {
 function getCurrentCheckedCodes(): string[] {
   if (!treeRef.value) return []
   const checked = (treeRef.value.getCheckedNodes(false) as TreeNode[]).map(n => n.code)
-  const half = (treeRef.value.getHalfCheckedNodes() as TreeNode[]).map(n => n.code)
+  const half = (treeRef.value.getHalfCheckedNodes() as TreeNode[])
+    .map(n => n.code)
+    .filter(code => !!code && !String(code).startsWith('platform:'))
   const picked = [...checked, ...half].filter(Boolean) as string[]
 
   // 展开为「自身 + 祖先链」
@@ -213,7 +298,8 @@ async function loadRoles(keepSelection = true) {
   // 拉全量（角色数量小，下拉/树需要完整清单；pageSize 默认 100 同全量）
   const { data } = await rbacApi.roles({ pageNo: 1, pageSize: 100 })
   if (data.code === 200) {
-    roles.value = data.data?.list || []
+    // 先过滤code是admin的，admin的权限是全局权限，不展示在角色列表
+    roles.value = (data.data?.list || []).filter((r: any) => r.code !== 'admin')
     if (keepSelection && selectedRoleCode.value && roles.value.some(r => r.code === selectedRoleCode.value)) {
       applyRoleSelection(selectedRoleCode.value)
     } else if (roles.value.length > 0) {
@@ -253,11 +339,25 @@ async function applyRoleSelection(_code: string) {
   await nextTick()
   if (!treeRef.value) return
   treeRef.value.setCheckedKeys([])
-  // 回显只勾叶子码：tab:* 容器码不传，由 el-tree 依据子节点勾选自动呈现半选/全选。
+  // 回显勾叶子码：tab:* / page:* 容器码不传，由 el-tree 依据子节点勾选自动呈现半选/全选。
   // 若把容器码传给 setCheckedKeys，非严格模式会向下级联勾选全部平台子节点
   // （保存后其他平台也自动勾上的根因，且再点保存会把全量平台写进数据库）。
-  const leafOnTree = roleInitialCodes.value.filter(code => treeLeafCodes.value.includes(code))
-  treeRef.value.setCheckedKeys(leafOnTree)
+  // 两段平台码（platform:亚马逊，勾任一子级时级联入库的父路径码）分两种：
+  //   - 角色同时持有该平台的三段子码 → 父码只是级联路径，不展开（树上只勾实际子码）
+  //   - 角色只有两段码、没有任何子码（历史「整平台」授权形态）→ 展开为全部子码，
+  //     树上呈现整平台全选，与保存口径（勾平台节点 = 全部子码入库）衔接
+  const leafCodes = new Set<string>()
+  for (const code of roleInitialCodes.value) {
+    if (treeLeafCodes.value.includes(code)) {
+      leafCodes.add(code) // 子权限 / 导出 / 叶子平台（澳霖金蝶云等）
+      continue
+    }
+    if (code.startsWith('platform:') && !isCascadeParentCode(code, roleInitialCodes.value)) {
+      const node = findTreeNode(permTree.value, code)
+      if (node?.children) collectLeafCodes(node.children, leafCodes)
+    }
+  }
+  treeRef.value.setCheckedKeys([...leafCodes])
 
   // 历史脏数据补偿：角色「有平台权限、却没有父级 tab/page 权限」时，
   // 树上的父级只会呈现半选（视觉上像已授权，实际后端没有），
@@ -405,19 +505,12 @@ onMounted(async () => {
         :closable="false"
         class="role-note"
       />
-      <el-alert
-        v-else-if="selectedRole?.code === 'viewer'"
-        :title="t('perms.viewerNote')"
-        type="success"
-        :closable="false"
-        class="role-note"
-      />
 
       <!-- 权限树（admin 选中时只读禁用：勾选框置灰、树背景变淡） -->
       <div class="perm-tree-section">
         <div class="perm-tree-header">
           <span class="tree-title">{{ t('perms.treeTitle') }}</span>
-          <span class="tree-hint">{{ t('perms.treeHint') }}</span>
+          <!-- <span class="tree-hint">{{ t('perms.treeHint') }}</span> -->
         </div>
         <el-tree
           ref="treeRef"
@@ -527,10 +620,9 @@ onMounted(async () => {
   box-shadow: 0 -4px 12px -6px rgba(15, 23, 42, 0.12);
 }
 
-/* 侧边栏收起时同步左偏移（由 App.vue 根布局的 .sidebar-collapsed 驱动） */
-:global(.app-layout-premium.sidebar-collapsed) .footer-action-bar {
-  left: 64px;
-}
+/* 侧边栏收起时同步左偏移：选择器全部走全局 style 块（见文件末尾）。
+   这里不能用 :global(.app-layout-premium.sidebar-collapsed) .footer-action-bar：
+   scoped 编译会把 :global 整段提取后丢弃 .footer-action-bar，规则作用到根布局上无效（实测坑）。 */
 
 .footer-action-inner {
   display: flex;
@@ -758,5 +850,12 @@ onMounted(async () => {
   background: #f1f5f9;
   padding: 1px 6px;
   border-radius: 4px;
+}
+</style>
+
+<!-- 全局样式：侧边栏收起时 footer 左偏移（跨组件选择 App.vue 根布局，scoped/:global 拼接不可靠，直接非 scoped） -->
+<style>
+.app-layout-premium.sidebar-collapsed .footer-action-bar {
+  left: 64px;
 }
 </style>

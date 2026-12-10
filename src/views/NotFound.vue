@@ -66,9 +66,33 @@ function goHome() {
   background: linear-gradient(135deg, rgba(59, 130, 246, 0.08), rgba(37, 99, 235, 0.04));
 }
 
-.circle-1 { width: 420px; height: 420px; top: -140px; right: -120px; }
-.circle-2 { width: 320px; height: 320px; bottom: -100px; left: -80px; }
-.circle-3 { width: 180px; height: 180px; top: 30%; left: 12%; }
+.circle-1 { width: 420px; height: 420px; top: -140px; right: -120px; animation: nf-drift-a 3s ease-in-out infinite; }
+.circle-2 { width: 320px; height: 320px; bottom: -100px; left: -80px; animation: nf-drift-b 5s ease-in-out infinite; }
+.circle-3 { width: 180px; height: 180px; top: 30%; left: 12%; animation: nf-drift-c 15s ease-in-out infinite; }
+
+/* 背景圆缓慢漂浮 + 呼吸：幅度很小，只让页面有"活"感不喧宾夺主；
+   偏移量保守（≤24px / ≤8px），避免圆漂出角落露出直边 */
+@keyframes nf-drift-a {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50%      { transform: translate(-16px, 12px) scale(1.04); }
+}
+
+@keyframes nf-drift-b {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50%      { transform: translate(14px, -10px) scale(1.06); }
+}
+
+@keyframes nf-drift-c {
+  0%, 100% { transform: translate(0, 0); opacity: 1; }
+  50%      { transform: translate(8px, 6px); opacity: 0.7; }
+}
+
+/* 用户偏好减少动态时关闭动画（无障碍惯例） */
+@media (prefers-reduced-motion: reduce) {
+  .circle-1, .circle-2, .circle-3 {
+    animation: none;
+  }
+}
 
 .nf-card {
   position: relative;

@@ -112,24 +112,20 @@ const router = createRouter({
  *
  * 新增页面只改 access.ts 一行，守卫本身不需要动。
  */
-router.beforeEach(async (to, _from, next) => {
+router.beforeEach(async (to, _from) => {
   const authStore = useAuthStore()
   const isPublic = to.meta?.public === true
 
   if (!isPublic && !authStore.isLoggedIn) {
-    next({ name: 'Login', query: { redirect: to.fullPath } })
-    return
+    return { name: 'Login', query: { redirect: to.fullPath } }
   }
   if (isPublic && authStore.isLoggedIn && (to.name === 'Login' || to.name === 'Register')) {
-    next('/')
-    return
+    return '/'
   }
   if (to.name === 'NotFound') {
-    next()
     return
   }
 
-  // 只对受管控页面拉取权限（旧缓存登录态可能缺 roles/permissions，补齐后再判定）
   const access = getPageAccess(to.path)
   if (access) {
     if (access.level === 'admin') {
@@ -140,19 +136,17 @@ router.beforeEach(async (to, _from, next) => {
 
   const ctx = { isAdmin: authStore.isAdmin, hasPerm: authStore.hasPerm }
   if (canAccess(access, ctx)) {
-    next()
     return
   }
 
-  // 无权限：退到第一个有权限的页面，而不是逐个页面写跳转规则
   const fallback = firstAccessiblePath(ctx, to.path)
   if (fallback) {
-    // deniedTab 标记驱动 App.vue 清理该无权限残留 Tab
-    next({ path: fallback, query: { deniedTab: '1' } })
+    return { path: fallback, query: { deniedTab: '1' } }
   } else {
-    next({ name: 'NotFound' })
+    return { name: 'NotFound' }
   }
 })
+
 
 // 页面标题随路由与语言同步（带 AllLink Data 后缀）
 // 注：语言切换时标题更新由 App.vue 中的 locale watcher 触发，路由切换时由 afterEach 触发

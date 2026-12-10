@@ -86,21 +86,33 @@ const sortParams = computed<{ sort_by?: SortField; sort_order?: 'asc' | 'desc' }
     : {}
 )
 
-// 国内仓平台选项（按 platform:xxx 权限码过滤；admin 恒全量）
+/**
+ * 用户是否对某平台持有任一子权限（platform:<平台>:<子> 形态）。
+ * 只勾子权限（如 platform:亚马逊:中邮德国）而无平台级码的用户，平台下拉仍要能选中
+ * 该平台进入其（后端已限定的）数据范围；未加载权限时先返回 true 防误隐藏（与 hasPerm 同口径）。
+ */
+function hasChildPerm(platform: string): boolean {
+  if (authStore.isAdmin) return true
+  const perms = authStore.user?.permissions
+  if (!perms) return true
+  return perms.some(code => code.startsWith(`platform:${platform}:`))
+}
+
+// 国内仓平台选项（平台级权限或任一子权限即显示；admin 恒全量）
 // 两家公司各一套金蝶云账，平台编码即展示名：澳霖金蝶云 / 捷顺金蝶云
 const domesticPlatformOptions = computed(() => [
   { label: '澳霖金蝶云', value: '澳霖金蝶云' },
   { label: '捷顺金蝶云', value: '捷顺金蝶云' },
-].filter(opt => authStore.hasPerm(`platform:${opt.value}`)))
+].filter(opt => authStore.hasPerm(`platform:${opt.value}`) || hasChildPerm(opt.value)))
 
-// 海外仓平台选项（按 platform:xxx 权限码过滤；admin 恒全量）
+// 海外仓平台选项（平台级权限或任一子权限即显示；admin 恒全量）
 // 派速捷德国已并回亚马逊平台，仓库类型里单独列出，不再是独立平台
 const platformOptions = computed(() => [
   { label: '亚马逊', value: '亚马逊' },
   { label: 'eBay', value: 'eBay' },
   { label: 'Shopee & Lazada', value: 'Shopee' },
   { label: 'Tiktok', value: 'Tiktok' },
-].filter(opt => authStore.hasPerm(`platform:${opt.value}`)))
+].filter(opt => authStore.hasPerm(`platform:${opt.value}`) || hasChildPerm(opt.value)))
 
 // ---------- 国内仓/海外仓 Tab 权限显隐 ----------
 // 各自按 tab:domestic / tab:overseas 权限码控制；两者皆无时保底显示国内仓（至少一个 Tab，页面结构可用）
@@ -129,39 +141,57 @@ watch(domesticPlatformOptions, opts => {
 })
 
 // 各平台对应的国家映射
-const countryMap: Record<string, { label: string; value: string }[]> = {
+const countryMap: Record<string, { label: string; value: string; perm: string }[]> = {
   'eBay': [
-    { label: '澳大利亚-AU', value: 'AU' },
-    { label: '英国-UK', value: 'UK' },
+    { label: '澳大利亚-AU', value: 'AU', perm: 'platform:eBay:澳大利亚-AU' },
+    { label: '英国-UK', value: 'UK', perm: 'platform:eBay:英国-UK' },
   ],
   'Shopee': [
-    { label: '菲律宾', value: '菲律宾' },
-    { label: '马来西亚', value: '马来西亚' },
-    { label: '泰国', value: '泰国' },
-    { label: '印尼', value: '印度尼西亚' },
+    { label: '菲律宾', value: '菲律宾', perm: 'platform:Shopee:菲律宾' },
+    { label: '马来西亚', value: '马来西亚', perm: 'platform:Shopee:马来西亚' },
+    { label: '泰国', value: '泰国', perm: 'platform:Shopee:泰国' },
+    { label: '印尼', value: '印度尼西亚', perm: 'platform:Shopee:印尼' },
   ],
   'Tiktok': [
-    { label: '马来西亚', value: '马来西亚' },
-    { label: '泰国', value: '泰国' },
-    { label: '印尼', value: '印度尼西亚' },
+    { label: '马来西亚', value: '马来西亚', perm: 'platform:Tiktok:马来西亚' },
+    { label: '泰国', value: '泰国', perm: 'platform:Tiktok:泰国' },
+    { label: '印尼', value: '印度尼西亚', perm: 'platform:Tiktok:印尼' },
   ],
 }
 
-// 当前平台对应的国家列表（动态计算）
+// 当前平台对应的国家列表（按子权限逐个过滤；admin/未加载天然全量，仅子权限时只显示勾了的国家）
 const countryOptions = computed(() => {
-  return selectedPlatform.value ? (countryMap[selectedPlatform.value] || []) : []
+  if (!selectedPlatform.value) return []
+  return (countryMap[selectedPlatform.value] || []).filter(opt => authStore.hasPerm(opt.perm))
 })
 
 // 仓库类型选项（仅亚马逊平台使用；派速捷德国 已并回亚马逊，作为一个仓库类型出现）
-const warehouseTypeOptions = [
-  { label: '中邮英国', value: '中邮英国' },
-  { label: '中邮德国', value: '中邮德国' },
-  { label: 'VC海外仓德国站', value: 'VC海外仓德国站' },
-  { label: '字米美国', value: '字米美国' },
-  // { label: 'FBA德国', value: 'FBA德国' },
-  { label: '字米前置转运仓美国', value: '字米前置转运仓美国' },
-  { label: '派速捷德国', value: '派速捷德国' },
-]
+// 按亚马逊子权限逐个过滤：admin/未加载（hasPerm 恒真）天然全量，其余只显示勾了的仓库
+const warehouseTypeOptions = computed(() => {
+  const all = [
+    { label: '中邮英国', value: '中邮英国', perm: 'platform:亚马逊:中邮英国' },
+    { label: '中邮德国', value: '中邮德国', perm: 'platform:亚马逊:中邮德国' },
+    { label: 'VC海外仓德国站', value: 'VC海外仓德国站', perm: 'platform:亚马逊:VC海外仓德国站' },
+    { label: '字米美国', value: '字米美国', perm: 'platform:亚马逊:字米美国' },
+    // { label: 'FBA德国', value: 'FBA德国' },
+    { label: '字米前置转运仓美国', value: '字米前置转运仓美国', perm: 'platform:亚马逊:字米前置转运仓美国' },
+    // 用户口径「速派捷德国」；仓库类型字段实际存的是「派速捷德国」（历史编码归一）
+    { label: '派速捷德国', value: '派速捷德国', perm: 'platform:亚马逊:速派捷德国' },
+  ]
+  return all.filter(opt => authStore.hasPerm(opt.perm))
+})
+
+// 子权限变化后：清掉已选中但已无权限的仓库类型/国家筛选（防残留查询参数；清空触发既有 watch 重载）
+watch(warehouseTypeOptions, opts => {
+  if (selectedWarehouseType.value && !opts.some(o => o.value === selectedWarehouseType.value)) {
+    selectedWarehouseType.value = ''
+  }
+})
+watch(countryOptions, opts => {
+  if (selectedCountry.value && !opts.some(o => o.value === selectedCountry.value)) {
+    selectedCountry.value = ''
+  }
+})
 
 // 亚马逊平台：使用 warehouse_type 搜索
 const isAmazon = computed(() => selectedPlatform.value === '亚马逊')
@@ -1046,6 +1076,37 @@ onBeforeUnmount(() => {
           <h1>{{ t('inventory.title') }}</h1>
         </div>
       </div>
+      <div class="header-right">
+        <!-- 导出按钮：移到页面顶栏，更显眼 -->
+        <el-dropdown
+          v-if="canExport"
+          trigger="click"
+          :disabled="exportLoading"
+          @command="handleExport"
+        >
+          <el-button type="success" :icon="Download" :loading="exportLoading" round>
+            {{ t('inventory.export') }}
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="filtered" :disabled="!hasFilter">
+                <span class="export-item">{{ t('inventory.exportFiltered') }}</span>
+                <span class="export-item-hint">
+                  {{ hasFilter ? t('inventory.exportCurrentHint').replace('{cond}', filterDesc) : t('inventory.exportNoFilter') }}
+                </span>
+              </el-dropdown-item>
+              <el-dropdown-item command="all" divided>
+                <span class="export-item">{{ t('inventory.exportAll') }}</span>
+                <span class="export-item-hint">{{ t('inventory.exportAllHint') }}</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+
+        <el-button type="primary" :icon="Refresh" @click="loadInventory" :loading="loading" round>
+          {{ t('inventory.refresh') }}
+        </el-button>
+      </div>
     </div>
 
     <!-- 数据概览卡片 -->
@@ -1087,44 +1148,8 @@ onBeforeUnmount(() => {
 
     <!-- 搜索条件卡片：独立一张卡，放在 Tab 卡片上方 -->
     <el-card class="search-card" shadow="never">
-      <!-- 卡片头：右侧放导出 / 刷新 -->
-      <template #header>
-        <div class="search-card-header">
-          <span class="search-card-title">{{ t('inventory.searchCondition') }}</span>
-          <div class="header-actions">
-            <!-- 导出：需 data:export 权限；下拉区分「当前筛选结果」与「全量」 -->
-            <el-dropdown
-              v-if="canExport"
-              trigger="click"
-              :disabled="exportLoading"
-              @command="handleExport"
-            >
-              <el-button type="success" :icon="Download" :loading="exportLoading" plain>
-                {{ t('inventory.export') }}
-              </el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="filtered" :disabled="!hasFilter">
-                    <span class="export-item">{{ t('inventory.exportFiltered') }}</span>
-                    <span class="export-item-hint">
-                      {{ hasFilter ? t('inventory.exportCurrentHint').replace('{cond}', filterDesc) : t('inventory.exportNoFilter') }}
-                    </span>
-                  </el-dropdown-item>
-                  <el-dropdown-item command="all" divided>
-                    <span class="export-item">{{ t('inventory.exportAll') }}</span>
-                    <span class="export-item-hint">{{ t('inventory.exportAllHint') }}</span>
-                  </el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
-            <el-button type="primary" :icon="Refresh" @click="loadInventory" :loading="loading" plain>
-              {{ t('inventory.refresh') }}
-            </el-button>
-          </div>
-        </div>
-      </template>
       <div class="search-bar">
-        <!-- 左侧：筛选条件 + SKU 输入（输入框不再内嵌按钮，按钮统一放右侧） -->
+        <!-- 左侧：筛选条件 + SKU 输入 -->
         <div class="search-fields">
           <template v-if="activeTab === 'domestic'">
             <el-select
@@ -1205,7 +1230,7 @@ onBeforeUnmount(() => {
           </el-input>
         </div>
 
-        <!-- 右侧：搜索 / 重置 按钮（独立放在最右） -->
+        <!-- 右侧：搜索 / 重置 按钮 -->
         <div class="search-actions">
           <el-button type="primary" @click="handleSearch">
             <el-icon><Search /></el-icon>

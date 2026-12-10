@@ -85,6 +85,7 @@ async function openUsersDialog(row: RoleRow) {
 
 // 点击角色名称：跳转权限管理页并选中该角色（传 roleCode）
 function goPermissions(row: RoleRow) {
+  if(row.code == 'admin') return
   router.push({ path: '/permissions', query: { roleCode: row.code } })
 }
 
@@ -249,7 +250,8 @@ onMounted(loadRoles)
               <div class="role-cell">
                 <!-- 点击角色名称：跳权限管理页并选中该角色 -->
                 <span
-                  class="role-name-text is-link"
+                  class="role-name-text"
+                  :class="{ 'is-link': row.code != 'admin' }"
                   :title="t('roles.goPermsTip')"
                   @click="goPermissions(row)"
                 >{{ row.name }}</span>
