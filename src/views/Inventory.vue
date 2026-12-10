@@ -143,6 +143,7 @@ const countryMap: Record<string, { label: string; value: string }[]> = {
   'Tiktok': [
     { label: '马来西亚', value: '马来西亚' },
     { label: '泰国', value: '泰国' },
+    { label: '印尼', value: '印度尼西亚' },
   ],
 }
 

@@ -1,0 +1,16 @@
+- generic [ref=e3]:
+  - button "切换语言" [ref=e5] [cursor=pointer]:
+    - generic [ref=e6]: EN
+  - generic [ref=e7]:
+    - generic [ref=e13]:
+      - generic [ref=e14]: AllLink Data
+      - generic [ref=e15]: Enterprise Console
+    - heading "欢迎回来" [level=2] [ref=e16]
+    - paragraph [ref=e17]: 请输入您的账户信息以登录系统
+    - generic [ref=e18]:
+      - textbox "请输入邮箱" [ref=e28]
+      - textbox "请输入密码" [ref=e39]
+      - button "登 录" [ref=e41] [cursor=pointer]
+    - generic [ref=e43]:
+      - generic [ref=e44]: 还没有账号？
+      - generic [ref=e45] [cursor=pointer]: 立即注册

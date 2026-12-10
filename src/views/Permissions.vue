@@ -373,22 +373,6 @@ onMounted(async () => {
           <h1>{{ t('perms.title') }}</h1>
         </div>
       </div>
-      <div class="header-right">
-        <el-tag v-if="dirty" type="warning" size="small" effect="plain" class="dirty-tag">
-          {{ t('perms.unsavedHint') }}
-        </el-tag>
-        <el-button
-          type="primary"
-          :icon="Checked"
-          :loading="saving"
-          :disabled="!dirty || !selectedRole || isReadonlyAdmin"
-          plain
-          round
-          @click="handleSave"
-        >
-          {{ t('perms.save') }}
-        </el-button>
-      </div>
     </div>
 
 
@@ -455,12 +439,33 @@ onMounted(async () => {
         </el-tree>
       </div>
     </el-card>
+
+    <!-- 底部固定操作栏：保存配置 -->
+    <div class="footer-action-bar">
+      <div class="footer-action-inner">
+        <el-tag v-if="dirty" type="warning" size="small" effect="plain" class="dirty-tag">
+          {{ t('perms.unsavedHint') }}
+        </el-tag>
+        <el-button
+          type="primary"
+          :icon="Checked"
+          :loading="saving"
+          :disabled="!dirty || !selectedRole || isReadonlyAdmin"
+          plain
+          round
+          @click="handleSave"
+        >
+          {{ t('perms.save') }}
+        </el-button>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .perms-container {
   padding: 24px;
+  padding-bottom: 88px; /* 预留底部固定操作栏高度，避免遮挡树底部 */
   background-color: #f8fafc;
   min-height: 100vh;
 }
@@ -505,6 +510,32 @@ onMounted(async () => {
 .header-right {
   display: flex;
   align-items: center;
+  gap: 12px;
+}
+
+/* 底部固定操作栏（fixed 贴在内容区底部） */
+.footer-action-bar {
+  position: fixed;
+  left: 260px; /* 侧边栏展开宽度 */
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  padding: 12px 24px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(8px);
+  border-top: 1px solid #e2e8f0;
+  box-shadow: 0 -4px 12px -6px rgba(15, 23, 42, 0.12);
+}
+
+/* 侧边栏收起时同步左偏移（由 App.vue 根布局的 .sidebar-collapsed 驱动） */
+:global(.app-layout-premium.sidebar-collapsed) .footer-action-bar {
+  left: 64px;
+}
+
+.footer-action-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   gap: 12px;
 }
 

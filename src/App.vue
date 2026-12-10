@@ -337,7 +337,7 @@ watch(() => i18n.locale, () => {
   <router-view v-if="isStandalonePage" />
 
   <!-- 主应用布局 -->
-  <div v-else class="app-layout-premium">
+  <div v-else class="app-layout-premium" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
     <!-- 侧边栏设计 -->
     <aside class="sidebar-premium" :class="{ collapsed: sidebarCollapsed }">
       <div class="brand-section">
