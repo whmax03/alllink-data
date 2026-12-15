@@ -2,7 +2,7 @@
 import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
 import { queryApi, inventoryApi, type InventoryExportParams } from '../api'
 import dayjs from 'dayjs'
-import { Box, Ship, Location, Refresh, RefreshLeft, Search, CopyDocument, EditPen, Download, SortDown, SortUp, Sort } from '@element-plus/icons-vue'
+import { Box, Ship, Location, Refresh, RefreshLeft, Search, CopyDocument, EditPen, Download, SortDown, SortUp, Sort, ArrowDown, Check } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { i18n } from '../i18n'
 import { useAuthStore } from '../stores/auth'
@@ -21,13 +21,18 @@ const totalSkus = ref(0)
 const totalStockCount = ref(0)
 const warehouseCount = ref(0)
 
-// 海外仓筛选条件
-const selectedPlatform = ref('')
-const selectedCountry = ref('')
-const selectedWarehouseType = ref('')
+// 海外仓筛选条件（平台/国家/仓库类型均为多选，数组传参）
+const selectedPlatform = ref<string[]>([])
+const selectedCountry = ref<string[]>([])
+const selectedWarehouseType = ref<string[]>([])
 
-// 国内仓平台筛选条件
-const selectedDomesticPlatform = ref('')
+// 国内仓平台筛选条件（多选）
+const selectedDomesticPlatform = ref<string[]>([])
+
+// 覆盖仓库 tag 筛选：选中的仓库 id 集合（warehouse_ids 数组传参，两 Tab 各自独立选择）
+const selectedWarehouseIds = ref<number[]>([])
+// 覆盖仓库筛选面板是否展开（默认收起，避免占满搜索卡；选中数量仍在标题上可见）
+const whFilterOpen = ref(false)
 
 // ---------- 列头排序（服务端排序，对整个列表生效） ----------
 // '' = 默认（后端按 id 倒序，最新导入在前）；desc = 从大到小 / 从晚到早；asc = 从小到大 / 从早到晚
@@ -130,15 +135,16 @@ watch([showDomesticTab, showOverseasTab], () => {
 
 // 平台权限变化后：清掉已选中但已无权限的平台筛选（防残留查询参数；清空会触发既有 watch 重载）
 watch(platformOptions, opts => {
-  if (selectedPlatform.value && !opts.some(o => o.value === selectedPlatform.value)) {
-    selectedPlatform.value = ''
-  }
+  const vals = new Set(opts.map(o => o.value))
+  selectedPlatform.value = selectedPlatform.value.filter(v => vals.has(v))
 })
 watch(domesticPlatformOptions, opts => {
-  if (selectedDomesticPlatform.value && !opts.some(o => o.value === selectedDomesticPlatform.value)) {
-    selectedDomesticPlatform.value = ''
-  }
+  const vals = new Set(opts.map(o => o.value))
+  selectedDomesticPlatform.value = selectedDomesticPlatform.value.filter(v => vals.has(v))
 })
+
+// 有国家维度子权限的海外平台（eBay / Shopee / Tiktok）；亚马逊用仓库类型、金蝶云两者皆无
+const COUNTRY_PLATFORMS = ['eBay', 'Shopee', 'Tiktok']
 
 // 各平台对应的国家映射
 const countryMap: Record<string, { label: string; value: string; perm: string }[]> = {
@@ -159,10 +165,21 @@ const countryMap: Record<string, { label: string; value: string; perm: string }[
   ],
 }
 
-// 当前平台对应的国家列表（按子权限逐个过滤；admin/未加载天然全量，仅子权限时只显示勾了的国家）
+// 当前选中平台对应的国家列表（多选平台时取并集，按值去重；按子权限逐个过滤；
+// admin/未加载天然全量，仅子权限时只显示勾了的国家）
 const countryOptions = computed(() => {
-  if (!selectedPlatform.value) return []
-  return (countryMap[selectedPlatform.value] || []).filter(opt => authStore.hasPerm(opt.perm))
+  const plats = selectedPlatform.value.filter(p => COUNTRY_PLATFORMS.includes(p))
+  const seen = new Set<string>()
+  const opts: { label: string; value: string }[] = []
+  for (const p of plats) {
+    for (const opt of countryMap[p] || []) {
+      if (seen.has(opt.value)) continue
+      if (!authStore.hasPerm(opt.perm)) continue
+      seen.add(opt.value)
+      opts.push({ label: opt.label, value: opt.value })
+    }
+  }
+  return opts
 })
 
 // 仓库类型选项（仅亚马逊平台使用；派速捷德国 已并回亚马逊，作为一个仓库类型出现）
@@ -182,42 +199,40 @@ const warehouseTypeOptions = computed(() => {
 })
 
 // 子权限变化后：清掉已选中但已无权限的仓库类型/国家筛选（防残留查询参数；清空触发既有 watch 重载）
+// 权限变化后清残留（多选数组：过滤掉不在新选项集合里的值）
 watch(warehouseTypeOptions, opts => {
-  if (selectedWarehouseType.value && !opts.some(o => o.value === selectedWarehouseType.value)) {
-    selectedWarehouseType.value = ''
-  }
+  const vals = new Set(opts.map(o => o.value))
+  selectedWarehouseType.value = selectedWarehouseType.value.filter(v => vals.has(v))
 })
 watch(countryOptions, opts => {
-  if (selectedCountry.value && !opts.some(o => o.value === selectedCountry.value)) {
-    selectedCountry.value = ''
-  }
+  const vals = new Set(opts.map(o => o.value))
+  selectedCountry.value = selectedCountry.value.filter(v => vals.has(v))
 })
 
-// 亚马逊平台：使用 warehouse_type 搜索
-const isAmazon = computed(() => selectedPlatform.value === '亚马逊')
+// 平台筛选多选后的显隐规则（与后端 IN 过滤语义保持一致）：
+// - 仓库类型下拉：仅当选中的平台集合「只有亚马逊」时展示（纯亚马逊口径）；
+//   混合多选（亚马逊+其他）时仓库类型无统一口径，不展示
+// - 国家下拉：选中平台集合非空且全部属于「有国家维度的平台」时展示（并集选项）
+const showWarehouseType = computed(() =>
+  selectedPlatform.value.length === 1 && selectedPlatform.value[0] === '亚马逊')
 
-// 金蝶云平台（澳霖金蝶云 / 捷顺金蝶云）：独立平台，只有 platform 参数，无 warehouse_type / country
-const KINGDEE_CLOUD_PLATFORMS = ['澳霖金蝶云', '捷顺金蝶云']
-const isKingdee = computed(() => KINGDEE_CLOUD_PLATFORMS.includes(selectedPlatform.value))
+const showCountry = computed(() =>
+  selectedPlatform.value.length > 0
+  && selectedPlatform.value.every(p => COUNTRY_PLATFORMS.includes(p)))
 
-// 是否需要显示仓库类型选择器（仅亚马逊）
-const showWarehouseType = computed(() => isAmazon.value)
+// eBay 专属列（库龄 / 库龄段内最大库龄）：海外仓 + 平台集合含 eBay 时展示（与导出口径一致，
+// 混选时其他平台行没有该源表字段、显示 '-'）。数据取自行上被平铺的 raw_data。
+const showEbayAge = computed(() => activeTab.value === 'overseas' && selectedPlatform.value.includes('eBay'))
 
-// 是否需要显示国家选择器（非仓库类型筛选平台、非金蝶，且已选平台）
-const showCountry = computed(() => !showWarehouseType.value && !isKingdee.value && !!selectedPlatform.value)
-
-// eBay 专属列（库龄 / 库龄段内最大库龄）：仅海外仓 + 选中 eBay 平台时展示。
-// 数据直接取自行上被平铺的 raw_data（旧版表头没有这两列，显示 '-'）
-const showEbayAge = computed(() => activeTab.value === 'overseas' && selectedPlatform.value === 'eBay')
-
-// 中邮英国 / 中邮德国 专属：库龄列（亚马逊平台下展示；其他仓库行该列为 '-'）。
+// 中邮英国 / 中邮德国 专属：库龄列（平台集合含亚马逊时展示；其他仓库行该列为 '-'）。
 // 中邮英国的 raw_data 是「反复上架快照」合并行，库龄分段（如 31-60）比首行天数更有代表性，
 // 所以优先显示 库龄分段，回退 库龄；中邮德国源表没有库龄字段，只能显示 '-'。
 // 派速捷德国 的库龄走下面的 showSpeedyAge（列名与取值口径不同），两者互斥。
 const showPostAge = computed(() =>
   activeTab.value === 'overseas'
-  && selectedPlatform.value === '亚马逊'
-  && selectedWarehouseType.value !== '派速捷德国'
+  && selectedPlatform.value.includes('亚马逊')
+  // 多选：选中集合不含派速捷德国时展示中邮库龄列（含派速捷时其行数据口径不同，由专属列展示）
+  && !selectedWarehouseType.value.includes('派速捷德国')
 )
 
 /** 中邮仓的库龄展示：库龄分段优先，回退库龄天数；都没有则 '-' */
@@ -229,12 +244,13 @@ function formatAge(row: any): string {
 
 // 派速捷德国专属：库龄列。raw_data 由读取器写入 库龄 / 库龄列表 / 最大库龄，
 // 合并批次后取各批「最大库龄」（单批次时与 库龄 相同），单位是天。
-// 该仓已并回亚马逊平台，所以按「亚马逊 + 仓库类型=派速捷德国」区分；
-// 未选仓库类型时无法确定口径，先不展示（避免和中邮仓的库龄列混淆）。
+// 该仓已并回亚马逊平台，所以按「亚马逊 + 只选了派速捷德国」区分；
+// 多选含其他仓库时无法确定统一口径，不展示（避免和中邮仓的库龄列混淆）。
 const showSpeedyAge = computed(() =>
   activeTab.value === 'overseas'
-  && selectedPlatform.value === '亚马逊'
-  && selectedWarehouseType.value === '派速捷德国'
+  && selectedPlatform.value.includes('亚马逊')
+  && selectedWarehouseType.value.length === 1
+  && selectedWarehouseType.value[0] === '派速捷德国'
 )
 
 /** 派速捷德国库龄：最大库龄优先（多批次取最旧），回退库龄；没有则 '-' */
@@ -252,6 +268,104 @@ const stats = computed(() => {
   }
 })
 
+// ---------- 覆盖仓库 tag 筛选：搜索卡内直接展示权限内全部仓库 tag，点击选中/取消 ----------
+// 权限内仓库清单（后端已按两级数据范围过滤：平台级放行 + 子权限仓库集）；
+// 选中集合 selectedWarehouseIds 作为 warehouse_ids 数组参数传给查询/导出接口
+const warehousesLoading = ref(false)
+const warehousesList = ref<any[]>([])
+// 两个 Tab 的仓库清单各自缓存一份（国内/海外 id 不同，切 Tab 不重复请求）
+const warehousesCache: Record<string, any[]> = {}
+
+async function loadWarehouses() {
+  const tab = activeTab.value
+  if (warehousesCache[tab]?.length) {
+    warehousesList.value = warehousesCache[tab]
+    return
+  }
+  warehousesLoading.value = true
+  try {
+    const { data } = await queryApi.warehouses(tab as 'domestic' | 'overseas')
+    if (data.code === 200) {
+      warehousesCache[tab] = data.data || []
+      warehousesList.value = warehousesCache[tab]
+    } else {
+      ElMessage.error(data.message || t('inventory.loadFailed'))
+    }
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.message || t('inventory.loadFailed'))
+  } finally {
+    warehousesLoading.value = false
+  }
+}
+
+/** 当前 Tab 的平台选中集合（tag 面板联动显示用；国内仓/海外仓各自取对应多选） */
+const activePlatformSet = computed<Set<string>>(() => {
+  const plats = activeTab.value === 'domestic'
+    ? selectedDomesticPlatform.value
+    : selectedPlatform.value
+  return new Set(plats)
+})
+
+/** 平台已选时可见的仓库（只保留所选平台的仓库；未选平台=全部权限内仓库） */
+const visibleWarehouses = computed(() => {
+  const plats = activePlatformSet.value
+  return plats.size
+    ? warehousesList.value.filter(wh => plats.has(wh.platform))
+    : warehousesList.value
+})
+
+/** 仓库 tag 按平台分组渲染（组内保持接口返回顺序；平台已选时联动收窄到所选平台） */
+const warehouseGroups = computed(() => {
+  const groups: { platform: string; items: any[] }[] = []
+  const index: Record<string, number> = {}
+  for (const wh of visibleWarehouses.value) {
+    const plat = wh.platform || '-'
+    if (!(plat in index)) {
+      index[plat] = groups.length
+      groups.push({ platform: plat, items: [] })
+    }
+    groups[index[plat]].items.push(wh)
+  }
+  return groups
+})
+
+/** 平台选择变化时：清掉不属于所选平台的仓库 tag 选中（防残留 id 与平台 AND 出空集） */
+function pruneWarehouseSelection() {
+  if (!selectedWarehouseIds.value.length) return
+  const plats = activePlatformSet.value
+  if (!plats.size) return
+  const valid = new Set(visibleWarehouses.value.map(wh => wh.id))
+  const next = selectedWarehouseIds.value.filter(id => valid.has(id))
+  if (next.length !== selectedWarehouseIds.value.length) {
+    selectedWarehouseIds.value = next
+  }
+}
+
+/** tag 文案：优先仓库名（三段式含平台前缀，最完整），回退 warehouse_type / code */
+function warehouseLabel(wh: any): string {
+  return wh.name || wh.warehouse_type || wh.code || String(wh.id)
+}
+
+/** 点击 tag：选中/取消该仓库（切换后立即按新条件重查） */
+function toggleWarehouseFilter(id: number) {
+  const idx = selectedWarehouseIds.value.indexOf(id)
+  if (idx >= 0) {
+    selectedWarehouseIds.value.splice(idx, 1)
+  } else {
+    selectedWarehouseIds.value.push(id)
+  }
+  currentPage.value = 1
+  loadInventory()
+}
+
+/** 清空仓库 tag 筛选（清除按钮 / 重置按钮共用） */
+function clearWarehouseFilter() {
+  if (!selectedWarehouseIds.value.length) return
+  selectedWarehouseIds.value = []
+  currentPage.value = 1
+  loadInventory()
+}
+
 async function loadInventory() {
   loading.value = true
   try {
@@ -263,24 +377,30 @@ async function loadInventory() {
       ...sortParams.value,
     }
 
+    // 覆盖仓库 tag 筛选：两 Tab 通用（选中仓库 id 集合，IN 匹配）
+    if (selectedWarehouseIds.value.length) {
+      params.warehouse_ids = selectedWarehouseIds.value
+    }
+
     let res;
     if (activeTab.value === 'domestic') {
-      // 国内仓：支持平台筛选（澳霖金蝶云 / 捷顺金蝶云）
-      if (selectedDomesticPlatform.value) {
+      // 国内仓：支持平台多选筛选（澳霖金蝶云 / 捷顺金蝶云）
+      if (selectedDomesticPlatform.value.length) {
         params.platform = selectedDomesticPlatform.value
       }
       res = await queryApi.domesticInventory(params)
     } else {
       // 海外仓：根据平台类型传递不同筛选参数
-      // 所有平台都传 platform；仅亚马逊额外支持 warehouse_type；
-      // 其余平台（eBay / Shopee / Tiktok / 欧洲速派捷）额外支持 country
-      if (selectedPlatform.value) {
+      // 所有平台都传 platform（多选数组）；仅纯亚马逊额外支持 warehouse_type；
+      // 纯国家平台（eBay / Shopee / Tiktok）额外支持 country
+      if (selectedPlatform.value.length) {
         params.platform = selectedPlatform.value
       }
-      if (showWarehouseType.value && selectedWarehouseType.value) {
+      if (showWarehouseType.value && selectedWarehouseType.value.length) {
+        // 仓库类型多选：数组逐项传参（axios 会拼成 warehouse_type=a&warehouse_type=b）
         params.warehouse_type = selectedWarehouseType.value
       }
-      if (showCountry.value && selectedCountry.value) {
+      if (showCountry.value && selectedCountry.value.length) {
         params.country = selectedCountry.value
       }
       res = await queryApi.overseasInventory(params)
@@ -316,10 +436,11 @@ function handleSearch() {
 // 重置：清空所有筛选条件后重新查询
 function handleReset() {
   searchSku.value = ''
-  selectedPlatform.value = ''
-  selectedCountry.value = ''
-  selectedWarehouseType.value = ''
-  selectedDomesticPlatform.value = ''
+  selectedPlatform.value = []
+  selectedCountry.value = []
+  selectedWarehouseType.value = []
+  selectedDomesticPlatform.value = []
+  selectedWarehouseIds.value = []
   currentPage.value = 1
   loadInventory()
 }
@@ -643,17 +764,16 @@ function handleSizeChange(val: number) {
   loadInventory()
 }
 
-// 平台切换时：亚马逊清除 country 并使用 warehouse_type；金蝶云平台清除两者；其他清除 warehouse_type 并重置 country
-watch(selectedPlatform, (newVal) => {
-  if (newVal === '亚马逊') {
-    selectedCountry.value = ''
-  } else if (KINGDEE_CLOUD_PLATFORMS.includes(newVal)) {
-    selectedCountry.value = ''
-    selectedWarehouseType.value = ''
-  } else {
-    selectedWarehouseType.value = ''
-    selectedCountry.value = '' // 不同平台国家列表不同，需重置
-  }
+// 平台集合变化时：重置不再适用的子筛选并重查
+// - 仅纯亚马逊选择保留 warehouse_type（混合多选时无统一口径）
+// - 选中平台全部属于「国家维度平台」时才保留 country
+watch(selectedPlatform, (platforms) => {
+  const pureAmazon = platforms.length === 1 && platforms[0] === '亚马逊'
+  const pureCountry = platforms.length > 0 && platforms.every(p => COUNTRY_PLATFORMS.includes(p))
+  if (!pureAmazon) selectedWarehouseType.value = []
+  if (!pureCountry) selectedCountry.value = [] // 不同平台国家列表不同，需重置
+  // 仓库 tag 选中同步收窄到所选平台（不属于所选平台的 id 清掉）
+  pruneWarehouseSelection()
   currentPage.value = 1
   loadInventory()
 })
@@ -671,11 +791,16 @@ watch(selectedWarehouseType, () => {
 watch(activeTab, () => {
   currentPage.value = 1
   loadInventory()
+  // 仓库 tag 面板：切 Tab 换成对应仓的清单（有缓存直接复用）；
+  // 仓库 id 是 Tab 内语义（国内/海外 id 不同），选中集合一并清空
+  selectedWarehouseIds.value = []
+  loadWarehouses()
   // 两个 Tab 的列集合不同，列顺序由 orderedColumnKeys 的 watch 自动按各自配置重算
 })
 
-// 国内仓平台切换时重新加载
+// 国内仓平台切换时重新加载（仓库 tag 选中同步收窄到所选金蝶云平台）
 watch(selectedDomesticPlatform, () => {
+  pruneWarehouseSelection()
   currentPage.value = 1
   loadInventory()
 })
@@ -725,18 +850,22 @@ const exportLoading = ref(false)
 
 /** 当前筛选条件（用于导出与提示），按 Tab 分别收集 */
 const currentFilters = computed(() => {
+  // 覆盖仓库 tag 筛选：两 Tab 通用
+  const warehouseIds = selectedWarehouseIds.value.length ? selectedWarehouseIds.value : undefined
   if (activeTab.value === 'domestic') {
     return {
       sku: searchSku.value || undefined,
-      platform: selectedDomesticPlatform.value || undefined,
+      platform: selectedDomesticPlatform.value.length ? selectedDomesticPlatform.value : undefined,
+      warehouse_ids: warehouseIds,
     }
   }
   return {
     sku: searchSku.value || undefined,
-    platform: selectedPlatform.value || undefined,
-    // 亚马逊用 warehouse_type（仓库类型）筛选，其余海外平台用 country；金蝶两者都不用
-    warehouse_type: showWarehouseType.value ? (selectedWarehouseType.value || undefined) : undefined,
-    country: showCountry.value ? (selectedCountry.value || undefined) : undefined,
+    platform: selectedPlatform.value.length ? selectedPlatform.value : undefined,
+    // 仅纯亚马逊选择用 warehouse_type（仓库类型，多选）；纯国家平台用 country（多选）；混合两者皆无
+    warehouse_type: showWarehouseType.value && selectedWarehouseType.value.length ? selectedWarehouseType.value : undefined,
+    country: showCountry.value && selectedCountry.value.length ? selectedCountry.value : undefined,
+    warehouse_ids: warehouseIds,
   }
 })
 
@@ -745,9 +874,10 @@ const filterDesc = computed(() => {
   const parts: string[] = []
   const f = currentFilters.value
   if (f.sku) parts.push(`SKU: ${f.sku}`)
-  if (f.platform) parts.push(`${t('inventory.platform')}: ${f.platform}`)
-  if (f.warehouse_type) parts.push(`${t('inventory.warehouseType')}: ${f.warehouse_type}`)
-  if (f.country) parts.push(`国家: ${f.country}`)
+  if (f.platform) parts.push(`${t('inventory.platform')}: ${(f.platform as string[]).join('、')}`)
+  if (f.warehouse_type) parts.push(`${t('inventory.warehouseType')}: ${(f.warehouse_type as string[]).join('、')}`)
+  if (f.country) parts.push(`国家: ${(f.country as string[]).join('、')}`)
+  if (f.warehouse_ids) parts.push(`${t('inventory.warehouseCount')}: ${(f.warehouse_ids as number[]).length}`)
   return parts.length ? parts.join(' · ') : ''
 })
 
@@ -1054,6 +1184,8 @@ function openDetailDialog(row: any) {
 
 onMounted(() => {
   loadInventory()
+  // 权限内仓库清单：tag 筛选面板的数据源（按当前 Tab 拉取，另一 Tab 切换时再取）
+  loadWarehouses()
   // 首屏挂载后再兜一次：watch 的 immediate 在挂载前就触发了，表头 DOM 尚未存在
   nextTick(() => syncHeaderDraggableWhenReady())
   // 持续监听表头重建，保证任何一次重渲染后 draggable 都能补上
@@ -1148,6 +1280,74 @@ onBeforeUnmount(() => {
 
     <!-- 搜索条件卡片：独立一张卡，放在 Tab 卡片上方 -->
     <el-card class="search-card" shadow="never">
+      <!-- 覆盖仓库 tag 筛选：权限内全部仓库，点击选中/取消（多选，作为 warehouse_ids 过滤条件） -->
+      <div class="wh-filter-bar" v-if="warehousesList.length || warehousesLoading">
+        <div class="wh-filter-head">
+          <div class="wh-filter-title">
+            <span class="wh-filter-kicker">{{ t('inventory.warehouseFilterTitle') }}</span>
+            <span
+              v-if="warehousesList.length"
+              class="wh-filter-count"
+              :class="{ 'has-value': selectedWarehouseIds.length > 0 }"
+            >{{ selectedWarehouseIds.length }}/{{ visibleWarehouses.length }}</span>
+          </div>
+          <div class="wh-filter-tools">
+            <span v-if="selectedWarehouseIds.length" class="wh-filter-selection">{{ selectedWarehouseIds.length }} {{ t('inventory.warehouseFilterSelected') }}</span>
+            <el-button
+              v-if="selectedWarehouseIds.length"
+              link
+              type="primary"
+              size="small"
+              class="wh-filter-clear"
+              @click="clearWarehouseFilter"
+            >{{ t('inventory.warehouseFilterClear') }}</el-button>
+            <button
+              type="button"
+              class="wh-filter-toggle"
+              :class="{ 'is-open': whFilterOpen }"
+              :title="whFilterOpen ? (i18n.locale === 'en' ? 'Collapse' : '收起') : (i18n.locale === 'en' ? 'Expand' : '展开')"
+              :aria-expanded="whFilterOpen"
+              @click="whFilterOpen = !whFilterOpen"
+            >
+              <el-icon><ArrowDown /></el-icon>
+            </button>
+          </div>
+        </div>
+
+        <div v-show="whFilterOpen" class="wh-filter-body" v-loading="warehousesLoading">
+          <div v-if="warehouseGroups.length" class="warehouse-filter-groups">
+            <div v-for="group in warehouseGroups" :key="group.platform" class="warehouse-group">
+              <div class="warehouse-group-head">
+                <span class="warehouse-group-label">{{ group.platform }}</span>
+                <span class="warehouse-group-line"></span>
+                <span class="warehouse-group-count">{{ group.items.length }}</span>
+              </div>
+              <div class="warehouse-group-tags">
+                <button
+                  v-for="wh in group.items"
+                  :key="wh.id"
+                  type="button"
+                  class="wh-chip"
+                  :class="{ 'is-selected': selectedWarehouseIds.includes(wh.id) }"
+                  :title="warehouseLabel(wh)"
+                  :aria-pressed="selectedWarehouseIds.includes(wh.id)"
+                  @click="toggleWarehouseFilter(wh.id)"
+                >
+                  <span class="wh-chip-check">
+                    <el-icon v-if="selectedWarehouseIds.includes(wh.id)"><Check /></el-icon>
+                  </span>
+                  <span class="wh-chip-text">{{ warehouseLabel(wh) }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <!-- 平台已选但该平台下没有可见仓库时给出提示，避免面板空白看不懂 -->
+          <span v-else-if="warehousesList.length" class="warehouse-filter-empty">
+            {{ t('inventory.warehouseFilterEmpty') }}
+          </span>
+        </div>
+      </div>
+
       <div class="search-bar">
         <!-- 左侧：筛选条件 + SKU 输入 -->
         <div class="search-fields">
@@ -1156,7 +1356,10 @@ onBeforeUnmount(() => {
               v-model="selectedDomesticPlatform"
               :placeholder="t('inventory.selectPlatform')"
               clearable
-              class="filter-select"
+              multiple
+              collapse-tags
+              collapse-tags-tooltip
+              class="filter-select filter-select-multi"
             >
               <el-option
                 v-for="opt in domesticPlatformOptions"
@@ -1168,12 +1371,15 @@ onBeforeUnmount(() => {
           </template>
 
           <template v-else>
-            <!-- 平台选择 -->
+            <!-- 平台选择（多选） -->
             <el-select
               v-model="selectedPlatform"
               :placeholder="t('inventory.selectPlatform')"
               clearable
-              class="filter-select"
+              multiple
+              collapse-tags
+              collapse-tags-tooltip
+              class="filter-select filter-select-multi"
             >
               <el-option
                 v-for="opt in platformOptions"
@@ -1183,13 +1389,16 @@ onBeforeUnmount(() => {
               />
             </el-select>
 
-            <!-- 亚马逊平台：显示 warehouse_type 筛选 -->
+            <!-- 亚马逊平台：仓库类型多选筛选 -->
             <el-select
               v-if="showWarehouseType"
               v-model="selectedWarehouseType"
               :placeholder="t('inventory.warehouseType')"
               clearable
-              class="filter-select"
+              multiple
+              collapse-tags
+              collapse-tags-tooltip
+              class="filter-select filter-select-multi"
             >
               <el-option
                 v-for="opt in warehouseTypeOptions"
@@ -1199,13 +1408,16 @@ onBeforeUnmount(() => {
               />
             </el-select>
 
-            <!-- 非亚马逊非金蝶平台：显示 country 筛选 -->
+            <!-- 非亚马逊非金蝶平台：国家多选筛选 -->
             <el-select
               v-else-if="showCountry"
               v-model="selectedCountry"
-              placeholder="选择国家"
+              :placeholder="t('inventory.selectCountry')"
               clearable
-              class="filter-select"
+              multiple
+              collapse-tags
+              collapse-tags-tooltip
+              class="filter-select filter-select-multi"
             >
               <el-option
                 v-for="opt in countryOptions"
@@ -1495,6 +1707,7 @@ onBeforeUnmount(() => {
         </el-button>
       </template>
     </el-dialog>
+
     <!-- 库存详情弹窗：按入库批次展开 raw_data.rows，或按库龄分档（Shopee 仓内总库存） -->
     <el-dialog
       v-model="detailDialogVisible"
@@ -1732,6 +1945,293 @@ onBeforeUnmount(() => {
 .stat-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.05);
+}
+
+/* 覆盖仓库筛选：白色扁平面板 + 平台分组 + 小圆角勾选项 */
+.wh-filter-bar {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  background: #fff;
+  border: 1px solid #e6edf5;
+  border-radius: 10px;
+}
+
+.wh-filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+}
+
+.wh-filter-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.wh-filter-kicker {
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+  letter-spacing: 0.01em;
+}
+
+.wh-filter-count {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+  color: #64748b;
+  background: #f1f5f9;
+  border-radius: 5px;
+}
+
+.wh-filter-count.has-value {
+  color: #2563eb;
+  background: #eff6ff;
+  font-weight: 600;
+}
+
+.wh-filter-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.wh-filter-selection {
+  display: inline-block;
+  font-size: 12px;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.wh-filter-clear {
+  padding: 0;
+  height: 24px;
+  font-size: 12px;
+}
+
+.wh-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #fff;
+  color: #64748b;
+  cursor: pointer;
+  transition: border-color 0.18s, background-color 0.18s, color 0.18s;
+}
+
+.wh-filter-toggle:hover {
+  border-color: #cbd5e1;
+  color: #2563eb;
+  background: #f8fafc;
+}
+
+.wh-filter-toggle .el-icon {
+  font-size: 13px;
+  transition: transform 0.22s ease;
+}
+
+.wh-filter-toggle.is-open .el-icon {
+  transform: rotate(180deg);
+}
+
+.wh-filter-body {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #f1f5f9;
+  min-height: 36px;
+}
+
+.warehouse-filter-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  /* max-height: 252px; */
+  overflow-y: auto;
+  padding-right: 8px;
+}
+
+.warehouse-filter-groups::-webkit-scrollbar {
+  width: 6px;
+}
+
+.warehouse-filter-groups::-webkit-scrollbar-thumb {
+  background: #d7e0ea;
+  border-radius: 3px;
+}
+
+.warehouse-filter-groups::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+.warehouse-group {
+  min-width: 0;
+}
+
+.warehouse-group-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 9px;
+}
+
+.warehouse-group-label {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.warehouse-group-line {
+  height: 1px;
+  flex: 1;
+  background: #eef2f6;
+}
+
+.warehouse-group-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  color: #94a3b8;
+  background: #f8fafc;
+  border-radius: 5px;
+}
+
+.warehouse-group-tags {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+/* 仓库选项：小圆角矩形 + 勾选方框，避免胶囊与阴影造成视觉拥挤 */
+.wh-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 11px 6px 9px;
+  box-sizing: border-box;
+  text-align: left;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #475569;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+.wh-chip:hover {
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+  background: #f8fbff;
+}
+
+.wh-chip:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.wh-chip-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  color: #fff;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.wh-chip-check .el-icon {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.wh-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wh-chip.is-selected {
+  color: #1d4ed8;
+  background: #eff6ff;
+  border-color: #93c5fd;
+  font-weight: 600;
+}
+
+.wh-chip.is-selected:hover {
+  color: #1d4ed8;
+  background: #eaf3ff;
+  border-color: #60a5fa;
+}
+
+.wh-chip.is-selected .wh-chip-check {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+.warehouse-filter-empty {
+  display: inline-block;
+  padding: 4px 0;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+@media (max-width: 720px) {
+  .wh-filter-bar {
+    padding: 12px;
+  }
+
+  .wh-filter-selection {
+    display: none;
+  }
+
+  .warehouse-group-tags {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .wh-filter-bar {
+    padding: 10px;
+  }
+
+  .warehouse-filter-groups {
+    max-height: 300px;
+  }
 }
 
 .stat-icon-wrapper {

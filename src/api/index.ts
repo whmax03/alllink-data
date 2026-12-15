@@ -4,10 +4,33 @@ import router from '../router'
 import { useAuthStore } from '../stores/auth'
 import { i18n } from '../i18n'
 
+/**
+ * 参数序列化：数组参数输出为重复键（a=1&a=2），去掉 axios 默认的方括号后缀（a[]=1）。
+ * FastAPI 的 List[str] Query 只认重复键形式，方括号形式会被后端静默忽略（筛选失效），
+ * 表现就是「选了筛选条件但统计卡/列表数据不变」。
+ * null/undefined 跳过；标量原样输出。
+ */
+function serializeParams(params: unknown): string {
+  const sp = new URLSearchParams()
+  for (const [key, value] of Object.entries((params ?? {}) as Record<string, unknown>)) {
+    if (value === null || value === undefined) continue
+    if (Array.isArray(value)) {
+      for (const v of value) {
+        if (v === null || v === undefined) continue
+        sp.append(key, String(v))
+      }
+    } else {
+      sp.append(key, String(value))
+    }
+  }
+  return sp.toString()
+}
+
 /** 前端 API 请求封装 */
 const api = axios.create({
   baseURL: '/api',
   timeout: 60000,
+  paramsSerializer: { serialize: serializeParams },
 })
 
 // 请求拦截器：自动携带 token
@@ -158,10 +181,13 @@ export interface InventorySortParams {
 export const queryApi = {
   dashboard: () =>
     api.get('/query/dashboard'),
-  domesticInventory: (params: { pageSize: number; pageNo: number; sku?: string; platform?: string } & InventorySortParams) =>
+  domesticInventory: (params: { pageSize: number; pageNo: number; sku?: string; platform?: string[]; warehouse_ids?: number[] } & InventorySortParams) =>
     api.get('/inventory/domestic', { params }),
-  overseasInventory: (params: { pageSize: number; pageNo: number; sku?: string; warehouse_type?: string; platform?: string; country?: string } & InventorySortParams) =>
+  overseasInventory: (params: { pageSize: number; pageNo: number; sku?: string; warehouse_type?: string[]; platform?: string[]; country?: string[]; warehouse_ids?: number[] } & InventorySortParams) =>
     api.get('/inventory/overseas', { params }),
+  /** 权限内仓库清单（后端按两级数据范围过滤） */
+  warehouses: (whType?: 'domestic' | 'overseas') =>
+    api.get('/inventory/warehouses', { params: whType ? { wh_type: whType } : {} }),
   /**
    * 导出库存（xlsx 二进制）。后端按仓校验 export:domestic / export:overseas 权限。
    * mode=all 全量（忽略筛选）/ filtered 按当前筛选条件
@@ -177,9 +203,10 @@ export const queryApi = {
 export interface InventoryExportParams extends InventorySortParams {
   mode: 'all' | 'filtered'
   sku?: string
-  platform?: string
-  country?: string
-  warehouse_type?: string
+  platform?: string[]
+  country?: string[]
+  warehouse_type?: string[]
+  warehouse_ids?: number[]
 }
 
 /** 库存备注（手工维护；重新导入时按 仓库+SKU 相同自动保留） */
