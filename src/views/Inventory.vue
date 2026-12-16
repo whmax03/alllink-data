@@ -306,12 +306,27 @@ const activePlatformSet = computed<Set<string>>(() => {
   return new Set(plats)
 })
 
-/** 平台已选时可见的仓库（只保留所选平台的仓库；未选平台=全部权限内仓库） */
+/** 平台/仓库类型/国家筛选已选时可见的仓库：逐层收窄，未选平台时显示全部权限内仓库 */
 const visibleWarehouses = computed(() => {
   const plats = activePlatformSet.value
-  return plats.size
+  // 平台筛选：国内仓选「澳霖金蝶云」或海外仓选「亚马逊」
+  let list = plats.size
     ? warehousesList.value.filter(wh => plats.has(wh.platform))
     : warehousesList.value
+
+  // 海外仓：仅当「只有亚马逊」时联动仓库类型筛选项（与查询参数口径一致）
+  if (activeTab.value === 'overseas' && showWarehouseType.value && selectedWarehouseType.value.length) {
+    const types = new Set(selectedWarehouseType.value)
+    list = list.filter(wh => types.has(wh.warehouse_type))
+  }
+
+  // 海外仓：选中平台均支持国家维度时联动国家筛选项
+  if (activeTab.value === 'overseas' && showCountry.value && selectedCountry.value.length) {
+    const countries = new Set(selectedCountry.value)
+    list = list.filter(wh => countries.has(wh.country))
+  }
+
+  return list
 })
 
 /** 仓库 tag 按平台分组渲染（组内保持接口返回顺序；平台已选时联动收窄到所选平台） */
@@ -779,11 +794,15 @@ watch(selectedPlatform, (platforms) => {
 })
 
 watch(selectedCountry, () => {
+  // 国家层变化时同步裁剪仓库选中（已选仓库不在新国家范围里时清掉）
+  pruneWarehouseSelection()
   currentPage.value = 1
   loadInventory()
 })
 
 watch(selectedWarehouseType, () => {
+  // 仓库类型层变化时同步裁剪仓库选中（已选仓库不在新仓库类型范围里时清掉）
+  pruneWarehouseSelection()
   currentPage.value = 1
   loadInventory()
 })
@@ -2094,7 +2113,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 600;
   line-height: 1.4;
-  color: #475569;
+  color: var(--el-color-info);
   white-space: nowrap;
 }
 
