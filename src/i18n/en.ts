@@ -115,6 +115,8 @@ export default {
   'inventory.warehouseFilterClear': 'Clear',
   'inventory.warehouseFilterEmpty': 'No warehouses under the selected platforms',
   'inventory.warehouseFilterSelected': 'warehouses selected',
+  'inventory.warehouseFilterSelectAll': 'Select all',
+  'inventory.warehouseFilterUnselectAll': 'Unselect all',
   'inventory.searchPlaceholder': 'Search by SKU code...',
   'inventory.searchBtn': 'Search',
   'inventory.resetBtn': 'Reset',

@@ -373,6 +373,31 @@ function toggleWarehouseFilter(id: number) {
   loadInventory()
 }
 
+/** 平台组内是否已全选 */
+function isGroupAllSelected(group: { items: any[] }): boolean {
+  return group.items.length > 0 && group.items.every(wh => selectedWarehouseIds.value.includes(wh.id))
+}
+
+/** 平台组内是否部分选中 */
+function isGroupPartialSelected(group: { items: any[] }): boolean {
+  const selectedCount = group.items.filter(wh => selectedWarehouseIds.value.includes(wh.id)).length
+  return selectedCount > 0 && selectedCount < group.items.length
+}
+
+/** 平台组全选/取消全选：未全选时补齐该组全部仓库，已全选时移除该组全部仓库 */
+function toggleGroupWarehouseFilter(group: { items: any[] }) {
+  const ids = group.items.map(wh => wh.id)
+  const current = new Set(selectedWarehouseIds.value)
+  if (ids.every(id => current.has(id))) {
+    selectedWarehouseIds.value = selectedWarehouseIds.value.filter(id => !ids.includes(id))
+  } else {
+    ids.forEach(id => current.add(id))
+    selectedWarehouseIds.value = Array.from(current)
+  }
+  currentPage.value = 1
+  loadInventory()
+}
+
 /** 清空仓库 tag 筛选（清除按钮 / 重置按钮共用） */
 function clearWarehouseFilter() {
   if (!selectedWarehouseIds.value.length) return
@@ -1340,6 +1365,22 @@ onBeforeUnmount(() => {
                 <span class="warehouse-group-label">{{ group.platform }}</span>
                 <span class="warehouse-group-line"></span>
                 <span class="warehouse-group-count">{{ group.items.length }}</span>
+                <button
+                  type="button"
+                  class="warehouse-group-select-all"
+                  :class="{
+                    'is-all': isGroupAllSelected(group),
+                    'is-partial': isGroupPartialSelected(group),
+                  }"
+                  :aria-pressed="isGroupAllSelected(group)"
+                  @click="toggleGroupWarehouseFilter(group)"
+                >
+                  <span class="warehouse-group-select-all-check">
+                    <el-icon v-if="isGroupAllSelected(group)"><Check /></el-icon>
+                    <span v-else-if="isGroupPartialSelected(group)" class="is-partial-mark"></span>
+                  </span>
+                  {{ isGroupAllSelected(group) ? t('inventory.warehouseFilterUnselectAll') : t('inventory.warehouseFilterSelectAll') }}
+                </button>
               </div>
               <div class="warehouse-group-tags">
                 <button
@@ -2136,6 +2177,77 @@ onBeforeUnmount(() => {
   color: #94a3b8;
   background: #f8fafc;
   border-radius: 5px;
+}
+
+.warehouse-group-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px 0 5px;
+  font-size: 12px;
+  line-height: 1;
+  color: #64748b;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.warehouse-group-select-all:hover {
+  color: #2563eb;
+  background: #eff6ff;
+}
+
+.warehouse-group-select-all:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
+}
+
+.warehouse-group-select-all-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  box-sizing: border-box;
+  color: #fff;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 3px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.warehouse-group-select-all-check .el-icon {
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.warehouse-group-select-all.is-all {
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.warehouse-group-select-all.is-all .warehouse-group-select-all-check {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+.warehouse-group-select-all.is-partial {
+  color: #1d4ed8;
+}
+
+.warehouse-group-select-all.is-partial .warehouse-group-select-all-check {
+  border-color: #60a5fa;
+  background: #eff6ff;
+}
+
+.warehouse-group-select-all .is-partial-mark {
+  width: 7px;
+  height: 2px;
+  border-radius: 1px;
+  background: #2563eb;
 }
 
 .warehouse-group-tags {

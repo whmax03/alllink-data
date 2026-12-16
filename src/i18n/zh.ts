@@ -115,6 +115,8 @@ export default {
   'inventory.warehouseFilterClear': '清空',
   'inventory.warehouseFilterEmpty': '当前所选平台下暂无仓库',
   'inventory.warehouseFilterSelected': '个仓库已选',
+  'inventory.warehouseFilterSelectAll': '全选',
+  'inventory.warehouseFilterUnselectAll': '取消全选',
   'inventory.searchPlaceholder': '输入SKU 编码查询...',
   'inventory.searchBtn': '搜索',
   'inventory.resetBtn': '重置',
