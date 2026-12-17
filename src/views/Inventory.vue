@@ -2,7 +2,7 @@
 import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
 import { queryApi, inventoryApi, type InventoryExportParams } from '../api'
 import dayjs from 'dayjs'
-import { Box, Ship, Location, Refresh, RefreshLeft, Search, CopyDocument, EditPen, Download, SortDown, SortUp, Sort, ArrowDown, Check, Delete, Plus } from '@element-plus/icons-vue'
+import { Box, Ship, Location, Refresh, RefreshLeft, Search, CopyDocument, EditPen, Download, SortDown, SortUp, Sort, ArrowDown, Check, Delete, Plus, User, Document } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { i18n } from '../i18n'
 import { useAuthStore } from '../stores/auth'
@@ -14,6 +14,10 @@ const loading = ref(false)
 const inventory = ref<any[]>([])
 const activeTab = ref('domestic')
 const searchSku = ref('')
+/** 海外仓专属：责任人模糊搜索关键词 */
+const searchOwner = ref('')
+/** 海外仓专属：备注模糊搜索关键词 */
+const searchRemark = ref('')
 const currentPage = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
@@ -428,6 +432,9 @@ async function loadInventory() {
       if (selectedDomesticPlatform.value.length) {
         params.platform = selectedDomesticPlatform.value
       }
+      if (searchRemark.value.trim()) {
+        params.remark = searchRemark.value.trim()
+      }
       res = await queryApi.domesticInventory(params)
     } else {
       // 海外仓：根据平台类型传递不同筛选参数
@@ -435,6 +442,12 @@ async function loadInventory() {
       // 纯国家平台（eBay / Shopee / Tiktok）额外支持 country
       if (selectedPlatform.value.length) {
         params.platform = selectedPlatform.value
+      }
+      if (searchOwner.value.trim()) {
+        params.owner = searchOwner.value.trim()
+      }
+      if (searchRemark.value.trim()) {
+        params.remark = searchRemark.value.trim()
       }
       if (showWarehouseType.value && selectedWarehouseType.value.length) {
         // 仓库类型多选：数组逐项传参（axios 会拼成 warehouse_type=a&warehouse_type=b）
@@ -476,6 +489,8 @@ function handleSearch() {
 // 重置：清空所有筛选条件后重新查询
 function handleReset() {
   searchSku.value = ''
+  searchOwner.value = ''
+  searchRemark.value = ''
   selectedPlatform.value = []
   selectedCountry.value = []
   selectedWarehouseType.value = []
@@ -955,11 +970,14 @@ const currentFilters = computed(() => {
     return {
       sku: searchSku.value || undefined,
       platform: selectedDomesticPlatform.value.length ? selectedDomesticPlatform.value : undefined,
+      remark: searchRemark.value.trim() || undefined,
       warehouse_ids: warehouseIds,
     }
   }
   return {
     sku: searchSku.value || undefined,
+    owner: searchOwner.value.trim() || undefined,
+    remark: searchRemark.value.trim() || undefined,
     platform: selectedPlatform.value.length ? selectedPlatform.value : undefined,
     // 仅纯亚马逊选择用 warehouse_type（仓库类型，多选）；纯国家平台用 country（多选）；混合两者皆无
     warehouse_type: showWarehouseType.value && selectedWarehouseType.value.length ? selectedWarehouseType.value : undefined,
@@ -973,6 +991,8 @@ const filterDesc = computed(() => {
   const parts: string[] = []
   const f = currentFilters.value
   if (f.sku) parts.push(`SKU: ${f.sku}`)
+  if (f.owner) parts.push(`${t('inventory.owner')}: ${f.owner}`)
+  if (f.remark) parts.push(`${t('inventory.remark')}: ${f.remark}`)
   if (f.platform) parts.push(`${t('inventory.platform')}: ${(f.platform as string[]).join('、')}`)
   if (f.warehouse_type) parts.push(`${t('inventory.warehouseType')}: ${(f.warehouse_type as string[]).join('、')}`)
   if (f.country) parts.push(`国家: ${(f.country as string[]).join('、')}`)
@@ -1555,6 +1575,35 @@ onBeforeUnmount(() => {
               <el-icon><Search /></el-icon>
             </template>
           </el-input>
+
+          <!-- 海外仓专属：责任人模糊搜索 -->
+          <el-input
+            v-if="activeTab === 'overseas'"
+            v-model="searchOwner"
+            :placeholder="t('inventory.ownerSearchPlaceholder')"
+            class="premium-search"
+            clearable
+            @keyup.enter="handleSearch"
+            @clear="handleSearch"
+          >
+            <template #prefix>
+              <el-icon><User /></el-icon>
+            </template>
+          </el-input>
+
+          <!-- 备注模糊搜索（国内仓 / 海外仓通用） -->
+          <el-input
+            v-model="searchRemark"
+            :placeholder="t('inventory.remarkSearchPlaceholder')"
+            class="premium-search"
+            clearable
+            @keyup.enter="handleSearch"
+            @clear="handleSearch"
+          >
+            <template #prefix>
+              <el-icon><Document /></el-icon>
+            </template>
+          </el-input>
         </div>
 
         <!-- 右侧：搜索 / 重置 按钮 -->
@@ -1658,7 +1707,7 @@ onBeforeUnmount(() => {
           </el-table-column>
           <el-table-column v-else-if="colKey === 'barcode'" prop="unified_sku" :label="t('inventory.barcode')" min-width="150" show-overflow-tooltip column-key="barcode">
             <template #default="{ row }">
-              {{ row.产品条码 || row.条码 || row.spec || '-' }}
+              {{ row.产品条码 || row.产品代码 || row.条码 || row.spec || '-' }}
             </template>
           </el-table-column>
           <el-table-column v-else-if="colKey === 'available'" :label="t('inventory.available')" min-width="100" align="right" column-key="available">

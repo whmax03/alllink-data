@@ -110,7 +110,7 @@ export const userApi = {
   list: (params?: { pageNo?: number; pageSize?: number; keyword?: string }) =>
     api.get('/users/', { params }),
   create: (data: { name: string; email: string; password: string }) =>
-    api.post('/users/', data),
+    api.post<{ code: number; message?: string; data?: { id: number; name: string; email: string; initial_password: string } }>('/users/', data),
   remove: (userId: number) =>
     api.delete(`/users/${userId}`),
   resetPassword: (userId: number, newPassword: string) =>
@@ -181,9 +181,9 @@ export interface InventorySortParams {
 export const queryApi = {
   dashboard: () =>
     api.get('/query/dashboard'),
-  domesticInventory: (params: { pageSize: number; pageNo: number; sku?: string; platform?: string[]; warehouse_ids?: number[] } & InventorySortParams) =>
+  domesticInventory: (params: { pageSize: number; pageNo: number; sku?: string; remark?: string; platform?: string[]; warehouse_ids?: number[] } & InventorySortParams) =>
     api.get('/inventory/domestic', { params }),
-  overseasInventory: (params: { pageSize: number; pageNo: number; sku?: string; warehouse_type?: string[]; platform?: string[]; country?: string[]; warehouse_ids?: number[] } & InventorySortParams) =>
+  overseasInventory: (params: { pageSize: number; pageNo: number; sku?: string; owner?: string; remark?: string; warehouse_type?: string[]; platform?: string[]; country?: string[]; warehouse_ids?: number[] } & InventorySortParams) =>
     api.get('/inventory/overseas', { params }),
   /** 权限内仓库清单（后端按两级数据范围过滤） */
   warehouses: (whType?: 'domestic' | 'overseas') =>
@@ -203,6 +203,8 @@ export const queryApi = {
 export interface InventoryExportParams extends InventorySortParams {
   mode: 'all' | 'filtered'
   sku?: string
+  owner?: string
+  remark?: string
   platform?: string[]
   country?: string[]
   warehouse_type?: string[]

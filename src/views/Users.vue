@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { UserFilled, Search, Plus, Lock, Delete, Avatar, EditPen, Clock, User } from '@element-plus/icons-vue'
+import { UserFilled, Search, Plus, Lock, Delete, Avatar, EditPen, Clock, User, DocumentCopy, CircleCheck } from '@element-plus/icons-vue'
 import { userApi, rbacApi } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { i18n } from '../i18n'
@@ -103,6 +103,57 @@ function openCreateDialog() {
   createDialogVisible.value = true
 }
 
+const createResult = ref<{ name: string; email: string; initial_password: string } | null>(null)
+const createResultVisible = ref(false)
+
+/** 复制初始密码到剪贴板（兼容非安全上下文） */
+async function copyPassword(password?: string) {
+  if (!password) return
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(password)
+    } else {
+      const textarea = document.createElement('textarea')
+      textarea.value = password
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      document.body.appendChild(textarea)
+      textarea.select()
+      document.execCommand('copy')
+      document.body.removeChild(textarea)
+    }
+    ElMessage.success(`${t('inventory.copiedPrefix')}${password}`)
+  } catch {
+    ElMessage.error(t('inventory.copyFailed'))
+  }
+}
+
+/** 生成 10 位随机密码：英文大小写 + 数字 + #!，保证四类字符各至少出现一次 */
+function generateRandomPassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
+  const lower = 'abcdefghijkmnpqrstuvwxyz'
+  const digits = '23456789'
+  const symbols = '#!'
+  const all = upper + lower + digits + symbols
+  const randomChar = (pool: string) => pool[Math.floor(Math.random() * pool.length)]
+  const chars: string[] = [
+    randomChar(upper),
+    randomChar(lower),
+    randomChar(digits),
+    randomChar(symbols),
+  ]
+  while (chars.length < 10) chars.push(randomChar(all))
+  // 洗牌打乱，避免固定位置出现固定类型字符
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[chars[i], chars[j]] = [chars[j], chars[i]]
+  }
+  const password = chars.join('')
+  createForm.password = password
+  if (createFormRef.value) createFormRef.value.validateField('password').catch(() => {})
+  return password
+}
+
 async function handleCreate() {
   if (!createFormRef.value) return
   await createFormRef.value.validate(async (valid) => {
@@ -117,6 +168,15 @@ async function handleCreate() {
       if (data.code === 200) {
         ElMessage.success(t('users.createSuccess'))
         createDialogVisible.value = false
+        createResult.value = {
+          name: data.data?.name || createForm.name,
+          email: data.data?.email || createForm.email,
+          initial_password: data.data?.initial_password || createForm.password,
+        }
+        createResultVisible.value = true
+        createForm.name = ''
+        createForm.email = ''
+        createForm.password = ''
         loadAccounts()
       } else {
         ElMessage.error(data.message || t('users.loadFailed'))
@@ -675,19 +735,54 @@ onMounted(loadAccounts)
           <el-input v-model="createForm.email" :placeholder="t('users.emailRequired')" clearable />
         </el-form-item>
         <el-form-item :label="t('users.addDialog.password')" prop="password">
-          <el-input
-            v-model="createForm.password"
-            type="password"
-            :placeholder="t('users.passwordRequired')"
-            show-password
-            clearable
-          />
+          <div class="password-input-row">
+            <el-input
+              v-model="createForm.password"
+              type="password"
+              :placeholder="t('users.passwordRequired')"
+              show-password
+              clearable
+            />
+            <el-button round @click="generateRandomPassword">{{ t('users.randomPassword') }}</el-button>
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button round @click="createDialogVisible = false">{{ t('users.addDialog.cancel') }}</el-button>
         <el-button type="primary" round :loading="createLoading" @click="handleCreate">
           {{ t('users.addDialog.submit') }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 创建成功提示弹窗 -->
+    <el-dialog
+      v-model="createResultVisible"
+      :title="t('users.createResultTitle')"
+      width="400px"
+      align-center
+      :show-close="false"
+      destroy-on-close
+    >
+      <div class="create-result-body">
+        <div class="create-result-icon">
+          <el-icon :size="48" color="#22c55e"><CircleCheck /></el-icon>
+        </div>
+        <div class="create-result-row">
+          <span class="create-result-label">{{ t('users.createResultUsername') }}：</span>
+          <span class="create-result-value">{{ createResult?.name }}</span>
+        </div>
+        <div class="create-result-row">
+          <span class="create-result-label">{{ t('users.createResultPassword') }}：</span>
+          <code class="create-result-password">{{ createResult?.initial_password }}</code>
+          <el-tooltip :content="t('users.createResultCopyTip')" placement="top">
+            <el-icon class="create-result-copy" @click="copyPassword(createResult?.initial_password)"><DocumentCopy /></el-icon>
+          </el-tooltip>
+        </div>
+      </div>
+      <template #footer>
+        <el-button type="primary" round @click="createResultVisible = false">
+          {{ t('users.createResultDone') }}
         </el-button>
       </template>
     </el-dialog>
@@ -1188,6 +1283,76 @@ onMounted(loadAccounts)
   margin: 0 0 16px;
   font-size: 13px;
   color: #64748b;
+}
+
+/* ---------- 新增账号：初始密码输入行（输入框 + 随机密码按钮） ---------- */
+.password-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.password-input-row .el-input {
+  flex: 1;
+}
+
+/* ---------- 创建成功提示弹窗 ---------- */
+.create-result-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0 16px;
+}
+
+.create-result-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: #dcfce7;
+  margin-bottom: 4px;
+}
+
+.create-result-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: #334155;
+}
+
+.create-result-label {
+  color: #64748b;
+}
+
+.create-result-value {
+  font-weight: 500;
+  color: #1e293b;
+}
+
+.create-result-password {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 14px;
+  color: #1e293b;
+  background: #f8fafc;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+}
+
+.create-result-copy {
+  font-size: 16px;
+  color: #64748b;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+
+.create-result-copy:hover {
+  color: #3b82f6;
 }
 
 /* ---------- 分配角色弹窗：角色再多也不撑爆 ---------- */
