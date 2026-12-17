@@ -213,6 +213,9 @@ export interface InventoryExportParams extends InventorySortParams {
 export const inventoryApi = {
   updateRemark: (inventoryId: number, remark: string) =>
     api.put('/inventory/remark', { inventory_id: inventoryId, remark }),
+  /** 更新责任人（多人用 + 连接，清空传空串） */
+  updateOwner: (inventoryId: number, owner: string) =>
+    api.put('/inventory/owner', { inventory_id: inventoryId, owner }),
   /**
    * 单条库存的入库批次明细（详情弹窗用）。
    * 列表接口为了瘦身只带 raw_data.rows[0]，批次数据走这里单独取。

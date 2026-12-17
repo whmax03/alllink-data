@@ -2,7 +2,7 @@
 import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
 import { queryApi, inventoryApi, type InventoryExportParams } from '../api'
 import dayjs from 'dayjs'
-import { Box, Ship, Location, Refresh, RefreshLeft, Search, CopyDocument, EditPen, Download, SortDown, SortUp, Sort, ArrowDown, Check } from '@element-plus/icons-vue'
+import { Box, Ship, Location, Refresh, RefreshLeft, Search, CopyDocument, EditPen, Download, SortDown, SortUp, Sort, ArrowDown, Check, Delete, Plus } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { i18n } from '../i18n'
 import { useAuthStore } from '../stores/auth'
@@ -754,6 +754,61 @@ watch(
   { immediate: true },
 )
 
+
+// ---------- 责任人列：点击编辑图标弹出弹窗，支持新增/删除/修改（多人用 + 连接） ----------
+const ownerDialogVisible = ref(false)
+const ownerSaving = ref(false)
+const ownerTarget = ref<any>(null)
+// 弹窗内按「一人一项」编辑：每项 { name, isNew }；isNew 用于新增项自动聚焦并带删除按钮
+const ownerItems = ref<{ name: string; isNew?: boolean }[]>([])
+const ownerInputRefs = ref<any[]>([])
+
+function openOwnerDialog(row: any) {
+  ownerTarget.value = row
+  const parts = String(row.owner || '')
+    .split('+')
+    .map(s => s.trim())
+    .filter(Boolean)
+  ownerItems.value = parts.length ? parts.map(name => ({ name })) : [{ name: '', isNew: true }]
+  ownerDialogVisible.value = true
+}
+
+function addOwnerItem() {
+  ownerItems.value.push({ name: '', isNew: true })
+  nextTick(() => {
+    const el = ownerInputRefs.value[ownerItems.value.length - 1]
+    el?.focus?.()
+  })
+}
+
+function removeOwnerItem(index: number) {
+  ownerItems.value.splice(index, 1)
+}
+
+async function saveOwner() {
+  if (!ownerTarget.value || ownerSaving.value) return
+  const names = ownerItems.value.map(it => it.name.trim()).filter(Boolean)
+  const joined = names.join('+')
+  if (joined.length > 500) {
+    ElMessage.warning(t('inventory.ownerTooLong'))
+    return
+  }
+  ownerSaving.value = true
+  try {
+    const { data } = await inventoryApi.updateOwner(ownerTarget.value.id, joined)
+    if (data.code === 200) {
+      ownerTarget.value.owner = (data.data && data.data.owner) || null
+      ownerDialogVisible.value = false
+      ElMessage.success(t('inventory.ownerSaved'))
+    } else {
+      ElMessage.error(data.message || t('inventory.ownerSaveFailed'))
+    }
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.message || t('inventory.ownerSaveFailed'))
+  } finally {
+    ownerSaving.value = false
+  }
+}
 
 // ---------- 备注列：点击编辑图标弹出弹窗编辑 ----------
 const remarkDialogVisible = ref(false)
@@ -1661,10 +1716,19 @@ onBeforeUnmount(() => {
                <span >{{ row.stock_unit || row.产品单位 || row.库存主单位 || '-' }}</span>
              </template>
           </el-table-column>
-          <!-- 海外仓专属：责任人（来自责任人对应关系 Excel，经 sku_owner_map 回填，多人用+连接） -->
-          <el-table-column v-else-if="colKey === 'owner'" prop="owner" :label="t('inventory.owner')" min-width="140" show-overflow-tooltip column-key="owner">
+          <!-- 海外仓专属：责任人（来自责任人对应关系 Excel，经 sku_owner_map 回填，多人用+连接；支持弹窗编辑） -->
+          <el-table-column v-else-if="colKey === 'owner'" prop="owner" :label="t('inventory.owner')" min-width="150" column-key="owner">
             <template #default="{ row }">
-              {{ row.owner || '-' }}
+              <div class="remark-cell">
+                <el-tooltip :content="row.owner || '-'" placement="top" :disabled="!row.owner">
+                  <span class="remark-text">{{ row.owner || '-' }}</span>
+                </el-tooltip>
+                <el-tooltip :content="t('inventory.ownerEditTip')" placement="top">
+                  <el-icon class="remark-edit-icon" @click="openOwnerDialog(row)">
+                    <EditPen />
+                  </el-icon>
+                </el-tooltip>
+              </div>
             </template>
           </el-table-column>
           <!-- 备注：点击编辑图标弹出弹窗编辑；重新导入时按 仓库+SKU 相同自动保留 -->
@@ -1738,6 +1802,53 @@ onBeforeUnmount(() => {
         />
       </div>
     </el-card>
+
+    <!-- 编辑责任人弹窗：支持新增 / 删除 / 修改（多人用 + 连接） -->
+    <el-dialog
+      v-model="ownerDialogVisible"
+      :title="t('inventory.ownerDialogTitle')"
+      width="440px"
+      destroy-on-close
+    >
+      <div class="remark-dialog-sku">
+        <div class="remark-sku-label">SKU</div>
+        <code class="code-text">{{ ownerTarget?.original_sku || ownerTarget?.sku || '-' }}</code>
+      </div>
+      <div class="owner-dialog-tip">{{ t('inventory.ownerDialogTip') }}</div>
+      <div class="owner-item-list">
+        <div v-for="(item, idx) in ownerItems" :key="idx" class="owner-item-row">
+          <el-input
+            :ref="(el: any) => (ownerInputRefs[idx] = el)"
+            v-model="item.name"
+            maxlength="50"
+            clearable
+            :placeholder="t('inventory.ownerPlaceholder')"
+            @keyup.enter="addOwnerItem"
+          />
+          <el-tooltip :content="t('inventory.ownerRemoveTip')" placement="top">
+            <el-button
+              class="owner-remove-btn"
+              type="danger"
+              plain
+              circle
+              :disabled="ownerItems.length <= 1"
+              @click="removeOwnerItem(idx)"
+            >
+              <el-icon><Delete /></el-icon>
+            </el-button>
+          </el-tooltip>
+        </div>
+      </div>
+      <el-button class="owner-add-btn" link type="primary" @click="addOwnerItem">
+        <el-icon><Plus /></el-icon> {{ t('inventory.ownerAdd') }}
+      </el-button>
+      <template #footer>
+        <el-button round @click="ownerDialogVisible = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" round :loading="ownerSaving" @click="saveOwner">
+          {{ t('common.save') }}
+        </el-button>
+      </template>
+    </el-dialog>
 
     <!-- 编辑备注弹窗 -->
     <el-dialog
@@ -2897,6 +3008,40 @@ onBeforeUnmount(() => {
 .remark-edit-icon:hover {
   color: #3b82f6;
   transform: scale(1.18);
+}
+
+/* 责任人编辑弹窗 */
+.owner-dialog-tip {
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.owner-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.owner-item-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.owner-item-row .el-input {
+  flex: 1;
+}
+
+.owner-remove-btn {
+  flex-shrink: 0;
+}
+
+.owner-add-btn {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 /* 备注弹窗 SKU 信息行 */
