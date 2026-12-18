@@ -7,6 +7,7 @@ import { Key, Checked } from '@element-plus/icons-vue'
 import { rbacApi } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { i18n } from '../i18n'
+import PageHeader from '../components/PageHeader.vue'
 
 const t = i18n.t
 const authStore = useAuthStore()
@@ -466,14 +467,7 @@ onMounted(async () => {
 <template>
   <div class="perms-container" v-loading="loading">
     <!-- 顶部标题栏 -->
-    <div class="page-header-premium">
-      <div class="header-left">
-        <el-icon class="header-icon"><Key /></el-icon>
-        <div class="header-text">
-          <h1>{{ t('perms.title') }}</h1>
-        </div>
-      </div>
-    </div>
+    <PageHeader :icon="Key" :title="t('perms.title')" />
 
 
     <!-- 主体内容卡片 -->
@@ -563,48 +557,7 @@ onMounted(async () => {
   min-height: 100vh;
 }
 
-/* 顶部标题栏（与账号/库存页同款） */
-.page-header-premium {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 24px;
-}
-
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.header-icon {
-  font-size: 32px;
-  color: #3b82f6;
-  background: #eff6ff;
-  padding: 12px;
-  border-radius: 12px;
-  box-shadow: 0 4px 6px -1px rgba(59, 130, 246, 0.1);
-}
-
-.header-text h1 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 700;
-  color: #1e293b;
-  letter-spacing: -0.5px;
-}
-
-.header-text p {
-  margin: 4px 0 0;
-  font-size: 14px;
-  color: #64748b;
-}
-
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
+/* 顶部标题栏样式已抽取到 components/PageHeader.vue */
 
 /* 底部固定操作栏（fixed 贴在内容区底部） */
 .footer-action-bar {

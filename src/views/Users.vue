@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { UserFilled, Search, Plus, Lock, Delete, Avatar, EditPen, Clock, User, DocumentCopy, CircleCheck } from '@element-plus/icons-vue'
+import { UserFilled, Search, Plus, Lock, Delete, Avatar, EditPen, Clock, User, DocumentCopy, CircleCheck, View, Hide } from '@element-plus/icons-vue'
 import { userApi, rbacApi } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { i18n } from '../i18n'
+import PageHeader from '../components/PageHeader.vue'
 
 const t = (key: string, vars?: Record<string, string | number>) => {
   let text = i18n.t(key)
@@ -74,6 +75,13 @@ function handleSizeChange(val: number) {
 // ---------- 新增账号对话框 ----------
 const createDialogVisible = ref(false)
 const createLoading = ref(false)
+const createFormInstanceKey = ref(0)
+/** 密码框初始 readonly，聚焦/点击时才解除：浏览器不会给 readonly 的密码框自动填充 */
+const passwordEditable = ref(false)
+/** 密码明文显示开关（小眼睛状态）：点随机密码后默认睁开，用户点眼睛可切换 */
+const passwordVisible = ref(false)
+/** 每次打开换随机 name，让浏览器无法按字段名匹配到历史记录里的密码 */
+const passwordFieldName = ref('allink-pw-' + Math.random().toString(36).slice(2))
 const createFormRef = ref<FormInstance>()
 const createForm = reactive({
   name: '',
@@ -100,7 +108,18 @@ function openCreateDialog() {
   createForm.name = ''
   createForm.email = ''
   createForm.password = ''
+  emailSuggestVisible.value = false
+  emailSuggestions.value = []
+  passwordEditable.value = false
+  passwordVisible.value = false
+  passwordFieldName.value = 'allink-pw-' + Math.random().toString(36).slice(2)
+  // 每次打开都换一个新的表单实例（挂载在对话框内），打断浏览器按字段历史做的自动填充
+  createFormInstanceKey.value += 1
   createDialogVisible.value = true
+}
+
+function unlockPasswordAutofill() {
+  passwordEditable.value = true
 }
 
 const createResult = ref<{ name: string; email: string; initial_password: string } | null>(null)
@@ -128,6 +147,58 @@ async function copyPassword(password?: string) {
   }
 }
 
+// ---------- 邮箱后缀联想 ----------
+/** 常用邮箱后缀（按此顺序展示） */
+const EMAIL_SUFFIXES = ['allllink.com', 'outlook.com', 'gmail.com', '163.com',]
+const emailSuggestVisible = ref(false)
+const emailSuggestions = ref<string[]>([])
+
+/** 取「@」之前的用户名部分（无 @ 时就是整个输入） */
+function emailPrefixPart(): string {
+  const v = createForm.email || ''
+  const at = v.indexOf('@')
+  return at >= 0 ? v.slice(0, at) : v
+}
+
+/** 按已输入的 @ 后内容过滤后缀 */
+function updateEmailSuggestions() {
+  const v = createForm.email || ''
+  const at = v.indexOf('@')
+  if (at < 0) {
+    emailSuggestions.value = []
+    emailSuggestVisible.value = false
+    return
+  }
+  const typed = v.slice(at + 1).toLowerCase()
+  const list = EMAIL_SUFFIXES.filter(s => s.includes(typed))
+  emailSuggestions.value = list
+  emailSuggestVisible.value = list.length > 0
+}
+
+function onEmailFocus() {
+  updateEmailSuggestions()
+}
+
+function onEmailInput() {
+  updateEmailSuggestions()
+}
+
+function onEmailBlur() {
+  // 延迟关闭，给下拉项 mousedown 的点击留时间
+  setTimeout(() => { emailSuggestVisible.value = false }, 150)
+}
+
+/** 点击密码框的小眼睛：在明文/密文之间切换 */
+function togglePasswordVisible() {
+  passwordVisible.value = !passwordVisible.value
+}
+/** 点选后缀：把「@xxx」整段替换为选中的后缀，保留 @ 前的用户名 */
+function applyEmailSuffix(suffix: string) {
+  createForm.email = `${emailPrefixPart()}@${suffix}`
+  emailSuggestVisible.value = false
+  if (createFormRef.value) createFormRef.value.validateField('email').catch(() => {})
+}
+
 /** 生成 10 位随机密码：英文大小写 + 数字 + #!，保证四类字符各至少出现一次 */
 function generateRandomPassword(): string {
   const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
@@ -150,6 +221,9 @@ function generateRandomPassword(): string {
   }
   const password = chars.join('')
   createForm.password = password
+  // 点随机密码后默认明文显示（小眼睛睁开），用户再点眼睛可切回
+  passwordEditable.value = true
+  passwordVisible.value = true
   if (createFormRef.value) createFormRef.value.validateField('password').catch(() => {})
   return password
 }
@@ -204,6 +278,10 @@ const resetRules = computed<FormRules>(() => ({
 }))
 
 function openResetDialog(row: any) {
+  if (isAdminAccount(row)) {
+    ElMessage.warning(t('users.adminPasswordProtected'))
+    return
+  }
   resetTarget.value = row
   resetForm.newPassword = ''
   resetDialogVisible.value = true
@@ -520,14 +598,8 @@ onMounted(loadAccounts)
 <template>
   <div class="users-container">
     <!-- 顶部标题栏 -->
-    <div class="page-header-premium">
-      <div class="header-left">
-        <el-icon class="header-icon"><UserFilled /></el-icon>
-        <div class="header-text">
-          <h1>{{ t('users.title') }}</h1>
-        </div>
-      </div>
-      <div class="header-right">
+    <PageHeader :icon="UserFilled" :title="t('users.title')">
+      <template #actions>
         <el-button
           v-if="authStore.hasPerm('action:users:create')"
           type="primary"
@@ -538,8 +610,8 @@ onMounted(loadAccounts)
         >
           {{ t('users.addAccount') }}
         </el-button>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
 
     <!-- 主体内容卡片 -->
     <el-card class="main-content-card" shadow="never">
@@ -585,22 +657,25 @@ onMounted(loadAccounts)
                 <span class="avatar-mini">{{ (row.name || '?').charAt(0).toUpperCase() }}</span>
                 <!-- 姓名可点击：点击查看该账号的姓名修改日志（admin 账号不可改姓名，无记录，禁用） -->
                 <el-tooltip
-                  :content="isAdminAccount(row) ? t('users.adminProtected') : t('users.logClickTip')"
+                  v-if="!isAdminAccount(row)"
+                  :content="t('users.logClickTip')"
                   placement="top"
                 >
                   <span
-                    :class="['user-name-text', 'clickable', { disabled: isAdminAccount(row) }]"
+                    class="user-name-text clickable"
                     @click="openLogDrawer(row)"
                   >
                     {{ row.name }}
                   </span>
                 </el-tooltip>
+                <span v-else class="user-name-text">{{ row.name }}</span>
                 <el-tag v-if="row.id === authStore.user?.id" size="small" type="info" effect="plain" class="self-tag">
                   {{ t('users.selfTag') }}
                 </el-tag>
-                <!-- 姓名内联编辑：admin 账号不支持修改，按钮禁用并给出提示 -->
+                <!-- 姓名内联编辑：admin 账号不支持修改，直接隐藏按钮 -->
                 <el-tooltip
-                  :content="isAdminAccount(row) ? t('users.adminProtected') : t('users.editName')"
+                  v-if="!isAdminAccount(row)"
+                  :content="t('users.editName')"
                   placement="top"
                 >
                   <el-button
@@ -608,7 +683,6 @@ onMounted(loadAccounts)
                     size="small"
                     link
                     :icon="EditPen"
-                    :disabled="isAdminAccount(row)"
                     @click="openNameDialog(row)"
                   />
                 </el-tooltip>
@@ -649,51 +723,55 @@ onMounted(loadAccounts)
           </el-table-column>
           <el-table-column :label="t('users.actions')" min-width="400" align="center" fixed="right">
             <template #default="{ row }">
-              <el-button
-                size="small"
-                :icon="Avatar"
-                type="primary"
-                plain
-                round
-                :disabled="isAdminAccount(row)"
-                @click="openRoleDialog(row)"
-              >
-                {{ t('users.assignRole') }}
-              </el-button>
-              <!-- admin 账号不支持改姓名：按钮不渲染（后端同样拦截） -->
-              <el-button
-                v-if="!isAdminAccount(row)"
-                size="small"
-                :icon="EditPen"
-                plain
-                round
-                @click="openNameDialog(row)"
-              >
-                {{ t('users.editName') }}
-              </el-button>
-              <el-button
-                v-if="authStore.hasPerm('action:users:reset_password')"
-                size="small"
-                :icon="Lock"
-                plain
-                round
-                @click="openResetDialog(row)"
-              >
-                {{ t('users.resetPassword') }}
-              </el-button>
-              <!-- admin 角色账号禁止删除：不渲染删除按钮（后端亦有禁删 admin 守卫） -->
-              <el-button
-                v-if="authStore.hasPerm('action:users:delete')"
-                size="small"
-                :icon="Delete"
-                type="danger"
-                plain
-                round
-                :disabled="isAdminAccount(row)"
-                @click="handleDelete(row)"
-              >
-                {{ t('users.delete') }}
-              </el-button>
+              <template v-if="!isAdminAccount(row)">
+                <el-button
+                  size="small"
+                  :icon="Avatar"
+                  type="primary"
+                  plain
+                  round
+                  @click="openRoleDialog(row)"
+                >
+                  {{ t('users.assignRole') }}
+                </el-button>
+                <!-- admin 账号不支持改姓名：按钮不渲染（后端同样拦截） -->
+                <el-button
+                  size="small"
+                  :icon="EditPen"
+                  plain
+                  round
+                  @click="openNameDialog(row)"
+                >
+                  {{ t('users.editName') }}
+                </el-button>
+                <el-button
+                  v-if="authStore.hasPerm('action:users:reset_password')"
+                  size="small"
+                  :icon="Lock"
+                  plain
+                  round
+                  @click="openResetDialog(row)"
+                >
+                  {{ t('users.resetPassword') }}
+                </el-button>
+                <el-button
+                  v-if="authStore.hasPerm('action:users:delete')"
+                  size="small"
+                  :icon="Delete"
+                  type="danger"
+                  plain
+                  round
+                  @click="handleDelete(row)"
+                >
+                  {{ t('users.delete') }}
+                </el-button>
+              </template>
+              <el-tooltip v-else :content="t('users.adminProtected')" placement="top">
+                <span class="admin-protected-tag">
+                  <el-icon><Lock /></el-icon>
+                  {{ t('users.adminProtectedTag') }}
+                </span>
+              </el-tooltip>
             </template>
           </el-table-column>
         </el-table>
@@ -716,35 +794,76 @@ onMounted(loadAccounts)
 
     <!-- 新增账号对话框 -->
     <el-dialog
+      draggable
       v-model="createDialogVisible"
       :title="t('users.addDialog.title')"
       width="440px"
       destroy-on-close
     >
       <el-form
+        :key="createFormInstanceKey"
         ref="createFormRef"
         :model="createForm"
         :rules="createRules"
         label-position="top"
         class="dialog-form"
+        autocomplete="off"
       >
         <el-form-item :label="t('users.addDialog.name')" prop="name">
-          <el-input v-model="createForm.name" :placeholder="t('users.nameRequired')" clearable />
+          <el-input v-model="createForm.name" name="allink-create-name" :placeholder="t('users.nameRequired')" autocomplete="off" clearable />
         </el-form-item>
         <el-form-item :label="t('users.addDialog.email')" prop="email">
-          <el-input v-model="createForm.email" :placeholder="t('users.emailRequired')" clearable />
-        </el-form-item>
-        <el-form-item :label="t('users.addDialog.password')" prop="password">
-          <div class="password-input-row">
+          <div class="email-input-wrap">
             <el-input
-              v-model="createForm.password"
-              type="password"
-              :placeholder="t('users.passwordRequired')"
-              show-password
+              v-model="createForm.email"
+              name="allink-create-email"
+              :placeholder="t('users.emailRequired')"
+              autocomplete="off"
               clearable
+              @focus="onEmailFocus"
+              @blur="onEmailBlur"
+              @input="onEmailInput"
             />
-            <el-button round @click="generateRandomPassword">{{ t('users.randomPassword') }}</el-button>
+            <transition name="el-zoom-in-top">
+              <div v-if="emailSuggestVisible && emailSuggestions.length" class="email-suggest-panel">
+                <div
+                  v-for="suffix in emailSuggestions"
+                  :key="suffix"
+                  class="email-suggest-item"
+                  @mousedown.prevent="applyEmailSuffix(suffix)"
+                >
+                  {{ emailPrefixPart() }}<span class="email-suggest-suffix">@{{ suffix }}</span>
+                </div>
+              </div>
+            </transition>
           </div>
+        </el-form-item>
+        <el-form-item prop="password">
+          <template #label>
+            <span class="password-label-row">
+              <span>{{ t('users.addDialog.password') }}</span>
+              <el-button link type="primary" class="random-password-link" @click="generateRandomPassword">
+                {{ t('users.randomPassword') }}
+              </el-button>
+            </span>
+          </template>
+          <el-input
+            v-model="createForm.password"
+            :type="passwordVisible ? 'text' : 'password'"
+            :name="passwordFieldName"
+            :placeholder="t('users.passwordRequired')"
+            autocomplete="off"
+            :readonly="!passwordEditable"
+            clearable
+            @focus="unlockPasswordAutofill"
+            @mousedown="unlockPasswordAutofill"
+          >
+            <template #suffix>
+              <el-icon class="password-eye-icon" @click.stop="togglePasswordVisible">
+                <component :is="passwordVisible ? View : Hide" />
+              </el-icon>
+            </template>
+          </el-input>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -757,6 +876,7 @@ onMounted(loadAccounts)
 
     <!-- 创建成功提示弹窗 -->
     <el-dialog
+      draggable
       v-model="createResultVisible"
       :title="t('users.createResultTitle')"
       width="400px"
@@ -789,6 +909,7 @@ onMounted(loadAccounts)
 
     <!-- 重置密码对话框 -->
     <el-dialog
+      draggable
       v-model="resetDialogVisible"
       :title="t('users.resetDialog.title')"
       width="440px"
@@ -826,6 +947,7 @@ onMounted(loadAccounts)
 
     <!-- 分配角色对话框 -->
     <el-dialog
+      draggable
       v-model="roleDialogVisible"
       :title="t('users.assignRoleDialog.title')"
       width="520px"
@@ -918,6 +1040,7 @@ onMounted(loadAccounts)
 
     <!-- 修改姓名对话框 -->
     <el-dialog
+      draggable
       v-model="nameDialogVisible"
       :title="t('users.editNameDialog.title')"
       width="440px"
@@ -1016,42 +1139,7 @@ onMounted(loadAccounts)
   min-height: 100vh;
 }
 
-/* 顶部标题栏（与库存页同款） */
-.page-header-premium {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 24px;
-}
-
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.header-icon {
-  font-size: 32px;
-  color: #3b82f6;
-  background: #eff6ff;
-  padding: 12px;
-  border-radius: 12px;
-  box-shadow: 0 4px 6px -1px rgba(59, 130, 246, 0.1);
-}
-
-.header-text h1 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 700;
-  color: #1e293b;
-  letter-spacing: -0.5px;
-}
-
-.header-text p {
-  margin: 4px 0 0;
-  font-size: 14px;
-  color: #64748b;
-}
+/* 顶部标题栏样式已抽取到 components/PageHeader.vue */
 
 /* 统计卡片 */
 .stats-row {
@@ -1264,6 +1352,27 @@ onMounted(loadAccounts)
   font-size: 12px;
 }
 
+/* admin 行操作列占位：受保护标记，避免操作列看起来空缺 */
+.admin-protected-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  color: #94a3b8;
+  font-size: 12px;
+  line-height: 1;
+  cursor: default;
+  user-select: none;
+}
+
+.admin-protected-tag .el-icon {
+  font-size: 12px;
+}
+
 /* 对话框 */
 .dialog-form {
   padding: 0 8px;
@@ -1285,16 +1394,69 @@ onMounted(loadAccounts)
   color: #64748b;
 }
 
-/* ---------- 新增账号：初始密码输入行（输入框 + 随机密码按钮） ---------- */
-.password-input-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+/* ---------- 新增账号：邮箱后缀联想 ---------- */
+.email-input-wrap {
+  position: relative;
   width: 100%;
 }
 
-.password-input-row .el-input {
-  flex: 1;
+.email-suggest-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+  padding: 4px;
+  overflow: hidden;
+}
+
+.email-suggest-item {
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: #334155;
+  cursor: pointer;
+}
+
+.email-suggest-item:hover {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.email-suggest-suffix {
+  color: #64748b;
+}
+
+/* ---------- 新增账号：密码 label 行（标题 + 随机密码文字按钮） ---------- */
+.password-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
+}
+
+.random-password-link {
+  padding: 0 !important;
+  margin: 2px 0 0 0;
+  font-size: 12px;
+  line-height: 1;
+  height: auto;
+  vertical-align: middle;
+}
+
+.password-eye-icon {
+  cursor: pointer;
+  color: #94a3b8;
+  font-size: 16px;
+  transition: color 0.2s;
+}
+
+.password-eye-icon:hover {
+  color: #3b82f6;
 }
 
 /* ---------- 创建成功提示弹窗 ---------- */

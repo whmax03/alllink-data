@@ -68,7 +68,10 @@ async function handleRegister() {
         ElMessage.error(data.message || t('register.failed'))
       }
     } catch (e: any) {
-      ElMessage.error(e.response?.data?.message || t('register.retry'))
+      // 429 已由 api 拦截器统一提示，这里不再重复弹
+      if (e?.response?.status !== 429) {
+        ElMessage.error(e.response?.data?.message || t('register.retry'))
+      }
     } finally {
       loading.value = false
     }

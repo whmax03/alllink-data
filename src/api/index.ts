@@ -50,6 +50,19 @@ api.interceptors.request.use((config) => {
  *   HTTP 200 + code 200  → 正常返回数据
  */
 let handling401 = false
+// 429 统一处理节流：并发请求被限流时，只提示一次并带上「多久后可重试」
+let last429At = 0
+
+function handleRateLimited(error: any) {
+  const now = Date.now()
+  if (now - last429At < 1500) return
+  last429At = now
+  const data = error.response?.data
+  const retryAfter = error.response?.headers?.['retry-after']
+  const seconds = retryAfter ? Number(retryAfter) : 0
+  const base = data?.message || i18n.t('rateLimited.default')
+  ElMessage.warning(seconds > 0 ? i18n.t('rateLimited.retryAfter').replace('{s}', String(seconds)) : base)
+}
 
 function handleUnauthorized(error: any) {
   const data = error.response?.data
@@ -86,6 +99,12 @@ api.interceptors.response.use(
   },
   (error) => {
     const isLoginRequest = (error.config?.url || '').includes('/auth/login')
+    const isBlobRequest = error.config?.responseType === 'blob'
+    // 429 限流（登录 / 注册 / 改密 / 导出 / 导入 等）：非导出请求统一提示一次；
+    // 导出请求由页面自己解析 blob 里的 message，这里不重复弹
+    if (error.response?.status === 429 && !isBlobRequest) {
+      handleRateLimited(error)
+    }
     if (error.response?.status === 401 && !isLoginRequest) {
       // 未登录(10001) / token 过期或无效(10002)：清登录态并跳转登录页
       handleUnauthorized(error)
@@ -181,9 +200,9 @@ export interface InventorySortParams {
 export const queryApi = {
   dashboard: () =>
     api.get('/query/dashboard'),
-  domesticInventory: (params: { pageSize: number; pageNo: number; sku?: string; remark?: string; platform?: string[]; warehouse_ids?: number[] } & InventorySortParams) =>
+  domesticInventory: (params: { pageSize: number; pageNo: number; sku?: string; stock_qty_min?: number; stock_qty_max?: number; remark?: string; platform?: string[]; warehouse_ids?: number[] } & InventorySortParams) =>
     api.get('/inventory/domestic', { params }),
-  overseasInventory: (params: { pageSize: number; pageNo: number; sku?: string; owner?: string; remark?: string; warehouse_type?: string[]; platform?: string[]; country?: string[]; warehouse_ids?: number[] } & InventorySortParams) =>
+  overseasInventory: (params: { pageSize: number; pageNo: number; sku?: string; stock_qty_min?: number; stock_qty_max?: number; owner?: string; remark?: string; warehouse_type?: string[]; platform?: string[]; country?: string[]; warehouse_ids?: number[] } & InventorySortParams) =>
     api.get('/inventory/overseas', { params }),
   /** 权限内仓库清单（后端按两级数据范围过滤） */
   warehouses: (whType?: 'domestic' | 'overseas') =>
@@ -203,6 +222,8 @@ export const queryApi = {
 export interface InventoryExportParams extends InventorySortParams {
   mode: 'all' | 'filtered'
   sku?: string
+  stock_qty_min?: number
+  stock_qty_max?: number
   owner?: string
   remark?: string
   platform?: string[]

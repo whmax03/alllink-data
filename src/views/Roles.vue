@@ -2,9 +2,10 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { UserFilled, Plus, Edit, Delete } from '@element-plus/icons-vue'
+import { UserFilled, Plus, Edit, Delete, Lock } from '@element-plus/icons-vue'
 import { rbacApi } from '../api'
 import { i18n } from '../i18n'
+import PageHeader from '../components/PageHeader.vue'
 
 const t = i18n.t
 const router = useRouter()
@@ -213,20 +214,13 @@ onMounted(loadRoles)
 <template>
   <div class="roles-container">
     <!-- 顶部标题栏 -->
-    <div class="page-header-premium">
-      <div class="header-left">
-        <el-icon class="header-icon"><UserFilled /></el-icon>
-        <div class="header-text">
-          <h1>{{ t('roles.title') }}</h1>
-          <p>{{ t('roles.subtitle') }}</p>
-        </div>
-      </div>
-      <div class="header-right">
+    <PageHeader :icon="UserFilled" :title="t('roles.title')" :subtitle="t('roles.subtitle')">
+      <template #actions>
         <el-button type="primary" :icon="Plus" @click="openCreateDialog" plain round>
           {{ t('roles.addRole') }}
         </el-button>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
 
     <!-- 主体内容卡片 -->
     <el-card class="main-content-card" shadow="never">
@@ -248,13 +242,18 @@ onMounted(loadRoles)
           <el-table-column prop="name" :label="t('roles.roleName')" min-width="160">
             <template #default="{ row }">
               <div class="role-cell">
-                <!-- 点击角色名称：跳权限管理页并选中该角色 -->
-                <span
-                  class="role-name-text"
-                  :class="{ 'is-link': row.code != 'admin' }"
-                  :title="t('roles.goPermsTip')"
-                  @click="goPermissions(row)"
-                >{{ row.name }}</span>
+                <!-- 点击角色名称：跳权限管理页并选中该角色（admin 角色不可修改权限，名称不可点击） -->
+                <el-tooltip
+                  v-if="row.code !== 'admin'"
+                  :content="t('roles.goPermsTip')"
+                  placement="top"
+                >
+                  <span
+                    class="role-name-text is-link"
+                    @click="goPermissions(row)"
+                  >{{ row.name }}</span>
+                </el-tooltip>
+                <span v-else class="role-name-text">{{ row.name }}</span>
                 <el-tooltip v-if="row.code === 'admin'" :content="t('roles.adminBadgeTip')" placement="top">
                   <el-tag size="small" type="danger" effect="dark" class="admin-tag">
                     {{ t('roles.adminTag') }}
@@ -285,28 +284,33 @@ onMounted(loadRoles)
          
           <el-table-column :label="t('roles.actions')" min-width="180" align="center" fixed="right">
             <template #default="{ row }">
-              <!-- admin 角色禁止编辑与删除 -->
-              <el-button
-                size="small"
-                :icon="Edit"
-                plain
-                round
-                :disabled="row.code === 'admin'"
-                @click="openEditDialog(row)"
-              >
-                {{ t('roles.edit') }}
-              </el-button>
-              <el-button
-                size="small"
-                :icon="Delete"
-                type="danger"
-                plain
-                round
-                :disabled="row.code === 'admin'"
-                @click="handleDelete(row)"
-              >
-                {{ t('roles.delete') }}
-              </el-button>
+              <template v-if="row.code !== 'admin'">
+                <el-button
+                  size="small"
+                  :icon="Edit"
+                  plain
+                  round
+                  @click="openEditDialog(row)"
+                >
+                  {{ t('roles.edit') }}
+                </el-button>
+                <el-button
+                  size="small"
+                  :icon="Delete"
+                  type="danger"
+                  plain
+                  round
+                  @click="handleDelete(row)"
+                >
+                  {{ t('roles.delete') }}
+                </el-button>
+              </template>
+              <el-tooltip v-else :content="t('roles.adminBadgeTip')" placement="top">
+                <span class="admin-protected-tag">
+                  <el-icon><Lock /></el-icon>
+                  {{ t('users.adminProtectedTag') }}
+                </span>
+              </el-tooltip>
             </template>
           </el-table-column>
         </el-table>
@@ -329,6 +333,7 @@ onMounted(loadRoles)
 
     <!-- 绑定账号弹窗：点击绑定账号数量查看该角色下的账号明细 -->
     <el-dialog
+      draggable
       v-model="usersDialogVisible"
       :title="`${t('roles.usersDialog.title')} · ${usersDialogRole?.name || ''}`"
       width="520px"
@@ -387,6 +392,7 @@ onMounted(loadRoles)
 
     <!-- 新增/编辑角色对话框 -->
     <el-dialog
+      draggable
       v-model="dialogVisible"
       :title="dialogMode === 'create' ? t('roles.addDialog.title') : t('roles.editDialog.title')"
       width="440px"
@@ -437,42 +443,7 @@ onMounted(loadRoles)
   min-height: 100vh;
 }
 
-/* 顶部标题栏（与账号/权限页同款） */
-.page-header-premium {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 24px;
-}
-
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.header-icon {
-  font-size: 32px;
-  color: #3b82f6;
-  background: #eff6ff;
-  padding: 12px;
-  border-radius: 12px;
-  box-shadow: 0 4px 6px -1px rgba(59, 130, 246, 0.1);
-}
-
-.header-text h1 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 700;
-  color: #1e293b;
-  letter-spacing: -0.5px;
-}
-
-.header-text p {
-  margin: 4px 0 0;
-  font-size: 14px;
-  color: #64748b;
-}
+/* 顶部标题栏样式已抽取到 components/PageHeader.vue */
 
 /* 统计卡片 */
 .stats-row {
@@ -597,6 +568,27 @@ onMounted(loadRoles)
 
 .admin-tag {
   cursor: help;
+}
+
+/* admin 行操作列占位：受保护标记（与账号管理页同款），避免操作列看起来空缺 */
+.admin-protected-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  color: #94a3b8;
+  font-size: 12px;
+  line-height: 1;
+  cursor: default;
+  user-select: none;
+}
+
+.admin-protected-tag .el-icon {
+  font-size: 12px;
 }
 
 .code-text {

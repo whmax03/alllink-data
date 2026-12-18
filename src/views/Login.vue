@@ -49,7 +49,10 @@ async function handleLogin() {
         ElMessage.error(data.message || t('login.failed'))
       }
     } catch (e: any) {
-      ElMessage.error(e.response?.data?.message || t('login.retry'))
+      // 429 已由 api 拦截器统一提示，这里不再重复弹
+      if (e?.response?.status !== 429) {
+        ElMessage.error(e.response?.data?.message || t('login.retry'))
+      }
     } finally {
       loading.value = false
     }

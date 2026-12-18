@@ -68,7 +68,10 @@ async function handleChangePassword() {
         ElMessage.error(data.message || t('changePwd.failed'))
       }
     } catch (e: any) {
-      ElMessage.error(e.response?.data?.message || t('changePwd.retry'))
+      // 429 已由 api 拦截器统一提示，这里不再重复弹
+      if (e?.response?.status !== 429) {
+        ElMessage.error(e.response?.data?.message || t('changePwd.retry'))
+      }
     } finally {
       loading.value = false
     }

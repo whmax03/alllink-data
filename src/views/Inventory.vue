@@ -2,10 +2,11 @@
 import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
 import { queryApi, inventoryApi, type InventoryExportParams } from '../api'
 import dayjs from 'dayjs'
-import { Box, Ship, Location, Refresh, RefreshLeft, Search, CopyDocument, EditPen, Download, SortDown, SortUp, Sort, ArrowDown, Check, Delete, Plus, User, Document } from '@element-plus/icons-vue'
+import { Box, Ship, Location, Refresh, RefreshLeft, Search, CopyDocument, EditPen, Download, SortDown, SortUp, Sort, ArrowDown, Check, Delete, Plus, User, Document, Coin, CircleClose } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { i18n } from '../i18n'
 import { useAuthStore } from '../stores/auth'
+import PageHeader from '../components/PageHeader.vue'
 
 const t = i18n.t
 const authStore = useAuthStore()
@@ -18,6 +19,9 @@ const searchSku = ref('')
 const searchOwner = ref('')
 /** 海外仓专属：备注模糊搜索关键词 */
 const searchRemark = ref('')
+/** 可用库存数量区间搜索：整体一个输入框外观，内嵌两个无边框输入框（最小 ~ 最大），只有一个叉号一次清空 */
+const searchStockQtyMin = ref('')
+const searchStockQtyMax = ref('')
 const currentPage = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
@@ -413,10 +417,22 @@ function clearWarehouseFilter() {
 async function loadInventory() {
   loading.value = true
   try {
+    // 可用库存数量区间校验：最小 > 最大时提示并中止（清空一端不校验）
+    const minNum = searchStockQtyMin.value === '' ? null : Number(searchStockQtyMin.value)
+    const maxNum = searchStockQtyMax.value === '' ? null : Number(searchStockQtyMax.value)
+    if (minNum !== null && maxNum !== null && minNum > maxNum) {
+      ElMessage.warning(t('inventory.stockQtyRangeInvalid'))
+      loading.value = false
+      return
+    }
+
     const params: any = {
       pageSize: pageSize.value,
       pageNo: currentPage.value,
       sku: searchSku.value || undefined,
+      // 可用库存数量区间（仅支持数字；只填一端也行）
+      stock_qty_min: minNum ?? undefined,
+      stock_qty_max: maxNum ?? undefined,
       // 可用库存排序（服务端排序，整表生效；未选择时不传，后端默认最新导入在前）
       ...sortParams.value,
     }
@@ -486,11 +502,38 @@ function handleSearch() {
   loadInventory()
 }
 
+/**
+ * 可用库存数量区间输入：只允许数字与一个小数点（过滤非法字符），按字段写回
+ * 最多一个小数点、最多 2 位小数
+ */
+function onStockQtyInput(val: string, which: 'min' | 'max') {
+  let v = (val ?? '').replace(/[^\d.]/g, '')
+  const first = v.indexOf('.')
+  if (first !== -1) {
+    v = v.slice(0, first + 1) + v.slice(first + 1).replace(/\./g, '')
+  }
+  if (v.includes('.')) {
+    const [int, dec] = v.split('.')
+    v = int + '.' + (dec || '').slice(0, 2)
+  }
+  if (which === 'min') searchStockQtyMin.value = v
+  else searchStockQtyMax.value = v
+}
+
+/** 整体叉号：一次清空两个输入框并重新查询 */
+function clearStockQty() {
+  searchStockQtyMin.value = ''
+  searchStockQtyMax.value = ''
+  handleSearch()
+}
+
 // 重置：清空所有筛选条件后重新查询
 function handleReset() {
   searchSku.value = ''
   searchOwner.value = ''
   searchRemark.value = ''
+  searchStockQtyMin.value = ''
+  searchStockQtyMax.value = ''
   selectedPlatform.value = []
   selectedCountry.value = []
   selectedWarehouseType.value = []
@@ -841,7 +884,7 @@ function openRemarkDialog(row: any) {
 async function saveRemark() {
   if (!remarkTarget.value || remarkSaving.value) return
   const text = remarkForm.value.trim()
-  if (text.length > 500) {
+  if (text.length > 100) {
     ElMessage.warning(t('inventory.remarkTooLong'))
     return
   }
@@ -966,9 +1009,14 @@ const exportLoading = ref(false)
 const currentFilters = computed(() => {
   // 覆盖仓库 tag 筛选：两 Tab 通用
   const warehouseIds = selectedWarehouseIds.value.length ? selectedWarehouseIds.value : undefined
+  // 可用库存区间：只填一端时传对应一端；两端都为数字才都传
+  const stockMin = searchStockQtyMin.value === '' ? undefined : Number(searchStockQtyMin.value)
+  const stockMax = searchStockQtyMax.value === '' ? undefined : Number(searchStockQtyMax.value)
   if (activeTab.value === 'domestic') {
     return {
       sku: searchSku.value || undefined,
+      stock_qty_min: stockMin,
+      stock_qty_max: stockMax,
       platform: selectedDomesticPlatform.value.length ? selectedDomesticPlatform.value : undefined,
       remark: searchRemark.value.trim() || undefined,
       warehouse_ids: warehouseIds,
@@ -976,6 +1024,8 @@ const currentFilters = computed(() => {
   }
   return {
     sku: searchSku.value || undefined,
+    stock_qty_min: stockMin,
+    stock_qty_max: stockMax,
     owner: searchOwner.value.trim() || undefined,
     remark: searchRemark.value.trim() || undefined,
     platform: selectedPlatform.value.length ? selectedPlatform.value : undefined,
@@ -991,6 +1041,10 @@ const filterDesc = computed(() => {
   const parts: string[] = []
   const f = currentFilters.value
   if (f.sku) parts.push(`SKU: ${f.sku}`)
+  const stockRange = f.stock_qty_min != null || f.stock_qty_max != null
+    ? `${f.stock_qty_min ?? ''} - ${f.stock_qty_max ?? ''}`.trim()
+    : ''
+  if (stockRange) parts.push(`${t('inventory.available')}: ${stockRange}`)
   if (f.owner) parts.push(`${t('inventory.owner')}: ${f.owner}`)
   if (f.remark) parts.push(`${t('inventory.remark')}: ${f.remark}`)
   if (f.platform) parts.push(`${t('inventory.platform')}: ${(f.platform as string[]).join('、')}`)
@@ -1320,14 +1374,9 @@ onBeforeUnmount(() => {
 <template>
   <div class="inventory-container">
     <!-- 顶部标题栏 -->
-    <div class="page-header-premium">
-      <div class="header-left">
-        <el-icon class="header-icon"><Box /></el-icon>
-        <div class="header-text">
-          <h1>{{ t('inventory.title') }}</h1>
-        </div>
-      </div>
-      <div class="header-right">
+    <!-- 顶部标题栏 -->
+    <PageHeader :icon="Box" :title="t('inventory.title')">
+      <template #actions>
         <!-- 导出按钮：移到页面顶栏，更显眼 -->
         <el-dropdown
           v-if="canExport"
@@ -1339,16 +1388,20 @@ onBeforeUnmount(() => {
             {{ t('inventory.export') }}
           </el-button>
           <template #dropdown>
-            <el-dropdown-menu>
+            <el-dropdown-menu class="export-dropdown-menu">
               <el-dropdown-item command="filtered" :disabled="!hasFilter">
-                <span class="export-item">{{ t('inventory.exportFiltered') }}</span>
-                <span class="export-item-hint">
-                  {{ hasFilter ? t('inventory.exportCurrentHint').replace('{cond}', filterDesc) : t('inventory.exportNoFilter') }}
-                </span>
+                <div class="export-item-wrap">
+                  <span class="export-item">{{ t('inventory.exportFiltered') }}</span>
+                  <span class="export-item-hint">
+                    {{ hasFilter ? t('inventory.exportCurrentHint').replace('{cond}', filterDesc) : t('inventory.exportNoFilter') }}
+                  </span>
+                </div>
               </el-dropdown-item>
               <el-dropdown-item command="all" divided>
-                <span class="export-item">{{ t('inventory.exportAll') }}</span>
-                <span class="export-item-hint">{{ t('inventory.exportAllHint') }}</span>
+                <div class="export-item-wrap">
+                  <span class="export-item">{{ t('inventory.exportAll') }}</span>
+                  <span class="export-item-hint">{{ t('inventory.exportAllHint') }}</span>
+                </div>
               </el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -1357,8 +1410,8 @@ onBeforeUnmount(() => {
         <el-button type="primary" :icon="Refresh" @click="loadInventory" :loading="loading" round>
           {{ t('inventory.refresh') }}
         </el-button>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
 
     <!-- 数据概览卡片 -->
     <el-row :gutter="20" class="stats-row">
@@ -1596,6 +1649,7 @@ onBeforeUnmount(() => {
             v-model="searchRemark"
             :placeholder="t('inventory.remarkSearchPlaceholder')"
             class="premium-search"
+            maxlength="100"
             clearable
             @keyup.enter="handleSearch"
             @clear="handleSearch"
@@ -1604,6 +1658,35 @@ onBeforeUnmount(() => {
               <el-icon><Document /></el-icon>
             </template>
           </el-input>
+
+          <!-- 可用库存数量区间搜索：整体一个输入框外观，内嵌两个无边框输入框（最小 ~ 最大），只有一个叉号 -->
+          <div class="stock-range-box premium-search">
+            <el-icon class="stock-range-icon"><Coin /></el-icon>
+            <input
+              v-model="searchStockQtyMin"
+              class="stock-range-input"
+              type="text"
+              inputmode="decimal"
+              :placeholder="t('inventory.stockQtyMinPlaceholder')"
+              @input="onStockQtyInput(($event.target as HTMLInputElement).value, 'min')"
+              @keyup.enter="handleSearch"
+            />
+            <span class="stock-range-sep">~</span>
+            <input
+              v-model="searchStockQtyMax"
+              class="stock-range-input"
+              type="text"
+              inputmode="decimal"
+              :placeholder="t('inventory.stockQtyMaxPlaceholder')"
+              @input="onStockQtyInput(($event.target as HTMLInputElement).value, 'max')"
+              @keyup.enter="handleSearch"
+            />
+            <el-icon
+              v-if="searchStockQtyMin || searchStockQtyMax"
+              class="stock-range-clear"
+              @click="clearStockQty"
+            ><CircleClose /></el-icon>
+          </div>
         </div>
 
         <!-- 右侧：搜索 / 重置 按钮 -->
@@ -1670,6 +1753,9 @@ onBeforeUnmount(() => {
               <span class="index-badge">{{ (currentPage - 1) * pageSize + $index + 1 }}</span>
             </template>
           </el-table-column>
+          <template #empty>
+            <el-empty :description="t('inventory.tableEmpty')" :image-size="96" />
+          </template>
           <!-- 数据列：按 orderedColumnKeys 渲染，顺序即用户拖动后保存的顺序 -->
           <template v-for="colKey in orderedColumnKeys" :key="colKey">
           <el-table-column v-if="colKey === 'sku'" prop="original_sku" :label="t('inventory.skuCode')" min-width="150" column-key="sku">
@@ -1854,6 +1940,7 @@ onBeforeUnmount(() => {
 
     <!-- 编辑责任人弹窗：支持新增 / 删除 / 修改（多人用 + 连接） -->
     <el-dialog
+      draggable
       v-model="ownerDialogVisible"
       :title="t('inventory.ownerDialogTitle')"
       width="440px"
@@ -1901,6 +1988,7 @@ onBeforeUnmount(() => {
 
     <!-- 编辑备注弹窗 -->
     <el-dialog
+      draggable
       v-model="remarkDialogVisible"
       :title="t('inventory.remarkDialogTitle')"
       width="480px"
@@ -1915,7 +2003,7 @@ onBeforeUnmount(() => {
         v-model="remarkForm"
         type="textarea"
         :rows="3"
-        maxlength="500"
+        maxlength="100"
         show-word-limit
         resize="none"
         :placeholder="t('inventory.remarkPlaceholder')"
@@ -1930,6 +2018,7 @@ onBeforeUnmount(() => {
 
     <!-- 库存详情弹窗：按入库批次展开 raw_data.rows，或按库龄分档（Shopee 仓内总库存） -->
     <el-dialog
+      draggable
       v-model="detailDialogVisible"
       :title="isAgeView ? t('inventory.ageTitle') : t('inventory.detailTitle')"
       width="720px"
@@ -2076,60 +2165,26 @@ onBeforeUnmount(() => {
   </div>
 </template>
 
-<style scoped>
+<style lang="less" scoped>
 .inventory-container {
   padding: 24px;
   background-color: #f8fafc;
   min-height: 100vh;
 }
 
-/* 顶部标题栏设计 */
-.page-header-premium {
+/* 顶部标题栏样式已抽取到 components/PageHeader.vue */
+/* 导出下拉项：主标题 + 灰色说明两行，说明当前导出范围（过长自动换行，不截断） */
+.export-item-wrap {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 24px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: 460px;
 }
 
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.header-icon {
-  font-size: 32px;
-  color: #3b82f6;
-  background: #eff6ff;
-  padding: 12px;
-  border-radius: 12px;
-  box-shadow: 0 4px 6px -1px rgba(59, 130, 246, 0.1);
-}
-
-.header-text h1 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 700;
-  color: #1e293b;
-  letter-spacing: -0.5px;
-}
-
-.header-text p {
-  margin: 4px 0 0;
-  font-size: 14px;
-  color: #64748b;
-}
-
-/* 顶部操作区：导出下拉 + 刷新并排 */
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-/* 导出下拉项：主标题 + 灰色说明两行，说明当前导出范围 */
 .export-item {
   display: block;
+  flex-shrink: 0;
   font-weight: 600;
   color: #1e293b;
   line-height: 1.4;
@@ -2139,25 +2194,24 @@ onBeforeUnmount(() => {
   display: block;
   font-size: 11px;
   color: #94a3b8;
-  max-width: 260px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 1.4;
+  line-height: 1.5;
+  white-space: normal;
+  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 /* 统计卡片设计 */
 .stats-row {
-  margin-bottom: 24px;
+  margin-bottom: 16px;
 }
 
 .stat-card {
   background: white;
-  border-radius: 16px;
-  padding: 20px;
+  border-radius: 12px;
+  padding: 14px 16px;
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 14px;
   box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
   transition: transform 0.2s, box-shadow 0.2s;
 }
@@ -2526,18 +2580,18 @@ onBeforeUnmount(() => {
 }
 
 .stat-icon-wrapper {
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 24px;
-}
+  font-size: 18px;
 
-.stat-icon-wrapper.blue { background: #eff6ff; color: #3b82f6; }
-.stat-icon-wrapper.orange { background: #fff7ed; color: #f97316; }
-.stat-icon-wrapper.green { background: #f0fdf4; color: #22c55e; }
+  &.blue { background: #eff6ff; color: #3b82f6; }
+  &.orange { background: #fff7ed; color: #f97316; }
+  &.green { background: #f0fdf4; color: #22c55e; }
+}
 
 .stat-info {
   display: flex;
@@ -2545,14 +2599,14 @@ onBeforeUnmount(() => {
 }
 
 .stat-label {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   color: #94a3b8;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .stat-value {
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 700;
   color: #1e293b;
 }
@@ -2677,6 +2731,71 @@ onBeforeUnmount(() => {
 
 .premium-search {
   width: 200px;
+}
+
+/* 可用库存区间：整体一个输入框外观，内嵌两个无边框输入框，中间 ~，右侧一个叉号一次清空 */
+.stock-range-box {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 250px;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-fill-color-blank);
+  box-shadow: 0 0 0 1px #e2e8f0 inset;
+  transition: box-shadow .2s;
+}
+
+.stock-range-box:hover {
+  box-shadow: 0 0 0 1px var(--el-color-primary-light-5) inset;
+}
+
+.stock-range-box:focus-within {
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset;
+}
+
+.stock-range-icon {
+  color: #a8abb2;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.stock-range-input {
+  flex: 1;
+  min-width: 0;
+  width: 84px;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 14px;
+  color: var(--el-input-text-color);
+  text-align: center;
+  padding: 0;
+}
+
+.stock-range-input::placeholder {
+  color: #a8abb2;
+}
+
+.stock-range-sep {
+  color: #a8abb2;
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.stock-range-clear {
+  color: #a8abb2;
+  font-size: 14px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.stock-range-clear:hover {
+  color: #606266;
 }
 
 :deep(.filter-select .el-input__wrapper),
@@ -2812,11 +2931,11 @@ onBeforeUnmount(() => {
 .stock-value {
   font-weight: 700;
   font-family: 'Inter', sans-serif;
-}
 
-.stock-value.success { color: #10b981; }
-.stock-value.warning { color: #f59e0b; }
-.stock-value.danger { color: #ef4444; }
+  &.success { color: #10b981; }
+  &.warning { color: #f59e0b; }
+  &.danger { color: #ef4444; }
+}
 
 /* 可点击的单元格：悬停给出下划线与手型，提示「点开有详情」 */
 .detail-trigger {
@@ -2892,21 +3011,12 @@ onBeforeUnmount(() => {
   /* min-width: 2px; */
   border-radius: 7px;
   transition: width 0.35s ease;
-}
-.age-fresh {
-  background: linear-gradient(90deg, #34d399, #10b981);
-}
-.age-normal {
-  background: linear-gradient(90deg, #60a5fa, #3b82f6);
-}
-.age-warn {
-  background: linear-gradient(90deg, #fbbf24, #f59e0b);
-}
-.age-stale {
-  background: linear-gradient(90deg, #fb923c, #f97316);
-}
-.age-danger {
-  background: linear-gradient(90deg, #f87171, #ef4444);
+
+  &.age-fresh { background: linear-gradient(90deg, #34d399, #10b981); }
+  &.age-normal { background: linear-gradient(90deg, #60a5fa, #3b82f6); }
+  &.age-warn { background: linear-gradient(90deg, #fbbf24, #f59e0b); }
+  &.age-stale { background: linear-gradient(90deg, #fb923c, #f97316); }
+  &.age-danger { background: linear-gradient(90deg, #f87171, #ef4444); }
 }
 
 .age-qty {
@@ -3127,7 +3237,7 @@ onBeforeUnmount(() => {
 </style>
 
 <!-- 全局样式：备注 tooltip 挂在 body 上，scoped 覆盖不到，必须非 scoped -->
-<style>
+<style lang="less">
 .remark-tooltip {
   /* 限宽 + 强制换行：超长备注（含连续无空格文本）不再横向撑满整屏 */
   max-width: 360px !important;
